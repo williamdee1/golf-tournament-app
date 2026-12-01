@@ -43,7 +43,8 @@ Needs a paid Apple Developer Program membership ($99/year). Apple sign-in does *
 - [x] **Certificates, Identifiers & Profiles → Identifiers → +** → **App IDs**
   - [x] Use the bundle ID you'll ship the iOS app with (e.g. `com.yourname.caddie`) - I used 'com.rh-apps.caddie'
   - [x] Tick **Sign in with Apple**
-  - [ ] Update the placeholder `com.yourname.golftournamentapp` in `golf-tournament-app/app.json` to match
+  - [x] Update the placeholder `com.yourname.golftournamentapp` in `golf-tournament-app/app.json` to match
+    - iOS `bundleIdentifier`: `com.rh-apps.caddie`. Android `package`: `com.rhapps.caddie`, because Android package names can't contain hyphens. Don't change the Android one after the app is on Google Play
 - [x] **Identifiers → +** → **Services IDs** → create one, e.g. `com.yourname.caddie.web` - I used 'com.rh-apps.caddie.web'
 - [x] Open that Services ID, tick **Sign in with Apple** → **Configure**:
   - [x] Primary App ID: the App ID from above
@@ -57,16 +58,17 @@ Needs a paid Apple Developer Program membership ($99/year). Apple sign-in does *
 
 ## 4. Deploy
 
-- [ ] Commit and push the code changes to GitHub
-- [ ] Deploy the backend (Railway is not connected to GitHub, so this is manual):
+- [x] Commit and push the code changes to GitHub
+- [x] Deploy the backend (Railway is not connected to GitHub, so this is manual):
   ```
   cd backend
   railway login
-  railway up --detach
+  railway up --detach --service golf
   ```
-- [ ] Check the Railway deploy logs for `📧 Email service: using Resend API`
-- [ ] Open `https://golf-production-2296.up.railway.app/api/auth/providers` and check that `google` and `apple` show your IDs (not `null`)
-- [ ] Redeploy the frontend to Netlify (push to GitHub if Netlify auto-deploys, otherwise run `npm run build` in `golf-tournament-app/` and upload the output)
+- [x] Check the Railway deploy logs for `📧 Email service: using Resend API`
+- [x] Open `https://golf-production-2296.up.railway.app/api/auth/providers` and check that `google` and `apple` show your IDs (not `null`)
+- [x] Redeploy the frontend to Netlify (Netlify auto-deploys when you push to GitHub)
+- [x] Resend accepted a test email from `results@rh-apps.com`, so the domain is verified
 
 ---
 
