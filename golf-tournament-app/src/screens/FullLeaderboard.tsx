@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
+import Text from '../components/Text';
+import { ClubHeader } from '../components/ui';
+import { colors, fonts, radius } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
 import { AppNavigation, AppRoute } from '../navigation/types';
 import { playerStandings, formatAverage, formatToPar, RoundStats, TOP_ROUNDS } from '../utils/scoring';
@@ -113,13 +116,7 @@ export default function FullLeaderboard({ navigation, route, sessionToken }: Pro
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-          <Text style={styles.backButtonText}>← Back</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>{tournamentName || tournament?.name}</Text>
-        <Text style={styles.subtitle}>FULL LEADERBOARD</Text>
-      </View>
+      <ClubHeader onBack={() => navigation.goBack()} eyebrow="FULL LEADERBOARD" title={tournamentName || tournament?.name || ''} />
 
       <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: 40 }}>
         <View style={styles.section}>
@@ -128,7 +125,7 @@ export default function FullLeaderboard({ navigation, route, sessionToken }: Pro
               {loading ? 'Updating...' : error || 'Up to date'}
             </Text>
             <TouchableOpacity style={styles.refreshButton} onPress={load} disabled={loading} activeOpacity={0.7}>
-              {loading ? <ActivityIndicator color="#1f7a47" size="small" /> : <Text style={styles.refreshText}>↻ Refresh</Text>}
+              {loading ? <ActivityIndicator color={colors.green} size="small" /> : <Text style={styles.refreshText}>↻ Refresh</Text>}
             </TouchableOpacity>
           </View>
 
@@ -194,38 +191,7 @@ export default function FullLeaderboard({ navigation, route, sessionToken }: Pro
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f0f3f0',
-  },
-  header: {
-    backgroundColor: '#062612',
-    paddingHorizontal: 20,
-    paddingTop: 52,
-    paddingBottom: 24,
-  },
-  backButton: {
-    alignSelf: 'flex-start',
-    minHeight: 44,
-    justifyContent: 'center',
-    marginTop: -12,
-    marginBottom: 4,
-  },
-  backButtonText: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 15,
-    fontWeight: '500',
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: '300',
-    color: 'white',
-    marginBottom: 4,
-    letterSpacing: -0.3,
-  },
-  subtitle: {
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.75)',
-    letterSpacing: 2.5,
-    fontWeight: '600',
+    backgroundColor: colors.ground,
   },
   scroll: {
     flex: 1,
@@ -237,50 +203,49 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 14,
   },
   statusText: {
     flex: 1,
     fontSize: 13,
-    color: '#666',
+    color: colors.muted,
   },
   errorText: {
-    color: '#c62828',
+    color: colors.danger,
   },
   refreshButton: {
     minHeight: 40,
-    minWidth: 96,
+    minWidth: 104,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 4,
+    borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: '#2d9e5f',
+    borderColor: colors.green,
   },
   refreshText: {
-    color: '#1f7a47',
+    color: colors.green,
     fontSize: 14,
     fontWeight: '600',
   },
   sectionLabel: {
     fontSize: 11,
-    fontWeight: '700',
-    color: '#1f7a47',
-    letterSpacing: 2,
+    fontWeight: '600',
+    color: colors.muted,
+    letterSpacing: 2.5,
     marginBottom: 8,
+    paddingHorizontal: 6,
   },
   card: {
-    backgroundColor: 'white',
-    borderRadius: 6,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.06)',
     marginBottom: 4,
   },
   splitTable: {
     flexDirection: 'row',
   },
   headerRow: {
-    backgroundColor: '#062612',
+    backgroundColor: colors.surfaceSunk,
   },
   row: {
     flexDirection: 'row',
@@ -288,7 +253,7 @@ const styles = StyleSheet.create({
     minHeight: ROW_HEIGHT,
     paddingHorizontal: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    borderBottomColor: colors.hairline,
   },
   rowFlex: {
     flexDirection: 'row',
@@ -298,63 +263,68 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    borderBottomColor: colors.hairline,
   },
   centerCell: {
     alignItems: 'center',
   },
-  rowAlt: {
-    backgroundColor: '#f7f9f7',
-  },
+  rowAlt: {},
   headerText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
-    color: 'rgba(255,255,255,0.9)',
-    letterSpacing: 0.3,
+    color: colors.muted,
+    letterSpacing: 0.6,
   },
   rankText: {
-    fontSize: 14,
-    color: '#666',
-    fontWeight: '500',
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.muted,
   },
   playerText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '500',
-    color: '#1a2e1b',
+    color: colors.ink,
   },
   pointsText: {
-    fontSize: 15,
+    fontFamily: fonts.display,
+    fontSize: 22,
     fontWeight: '600',
-    color: '#064E3B',
+    color: colors.ink,
   },
   birdieText: {
-    fontSize: 14,
+    fontFamily: fonts.display,
+    fontSize: 20,
     fontWeight: '600',
-    color: '#c43e12',
+    color: '#A3322A',
   },
   toParText: {
-    fontSize: 14,
+    fontFamily: fonts.display,
+    fontSize: 20,
     fontWeight: '600',
-    color: '#1f7a47',
+    color: colors.green,
   },
   courseValue: {
-    fontSize: 15,
-    color: '#333',
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.ink,
   },
   thruText: {
     fontSize: 11,
-    color: '#666',
+    color: colors.muted,
     marginTop: 1,
   },
   clickableText: {
-    color: '#1565c0',
+    color: colors.brass,
     textDecorationLine: 'underline',
   },
   note: {
     fontSize: 12,
-    color: '#666',
+    color: colors.muted,
     lineHeight: 17,
     marginTop: 8,
+    paddingHorizontal: 6,
   },
   emptyState: {
     alignItems: 'center',
@@ -363,6 +333,6 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 15,
-    color: '#666',
+    color: colors.muted,
   },
 });

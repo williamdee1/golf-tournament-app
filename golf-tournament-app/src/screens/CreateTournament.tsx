@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, ScrollView } from 'react-native';
+import { View, StyleSheet, TextInput, ScrollView } from 'react-native';
+import Text from '../components/Text';
+import { ClubHeader, Button } from '../components/ui';
+import { colors, fonts, radius } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
 import { AppNavigation, AppRoute } from '../navigation/types';
 
@@ -48,20 +51,14 @@ export default function CreateTournament({ navigation, sessionToken }: Props) {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-          <Text style={styles.backButtonText}>← Back</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>New Tournament</Text>
-        <Text style={styles.headerSubtitle}>Give your tournament a name</Text>
-      </View>
+      <ClubHeader onBack={() => navigation.goBack()} eyebrow="NEW TOURNAMENT" title="Name it" meta="You'll add courses and invite players next" />
 
       <ScrollView contentContainerStyle={styles.body}>
         <Text style={styles.inputLabel}>TOURNAMENT NAME</Text>
         <TextInput
           style={styles.input}
           placeholder="e.g., Summer Golf Challenge 2026"
-          placeholderTextColor="#888"
+          placeholderTextColor={colors.placeholder}
           value={tournamentName}
           onChangeText={setTournamentName}
           onSubmitEditing={createTournament}
@@ -71,14 +68,7 @@ export default function CreateTournament({ navigation, sessionToken }: Props) {
 
         {!!error && <Text style={styles.errorText}>{error}</Text>}
 
-        <TouchableOpacity
-          style={[styles.button, !canCreate && styles.disabledButton]}
-          onPress={createTournament}
-          disabled={!canCreate}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.buttonText}>{isCreating ? 'Creating...' : 'Create Tournament'}</Text>
-        </TouchableOpacity>
+        <Button label={isCreating ? 'Creating...' : 'Create tournament'} onPress={createTournament} disabled={!canCreate} />
         <Text style={styles.hint}>Next you'll add courses and share the code with your group.</Text>
       </ScrollView>
     </View>
@@ -88,37 +78,7 @@ export default function CreateTournament({ navigation, sessionToken }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f0f3f0',
-  },
-  header: {
-    backgroundColor: '#062612',
-    paddingHorizontal: 20,
-    paddingTop: 52,
-    paddingBottom: 28,
-  },
-  backButton: {
-    alignSelf: 'flex-start',
-    minHeight: 44,
-    justifyContent: 'center',
-    marginTop: -10,
-    marginBottom: 6,
-  },
-  backButtonText: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 15,
-    fontWeight: '500',
-  },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: '300',
-    color: '#ffffff',
-    marginBottom: 6,
-    letterSpacing: -0.3,
-  },
-  headerSubtitle: {
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.75)',
-    letterSpacing: 0.3,
+    backgroundColor: colors.ground,
   },
   body: {
     padding: 20,
@@ -126,45 +86,32 @@ const styles = StyleSheet.create({
   },
   inputLabel: {
     fontSize: 11,
-    fontWeight: '700',
-    color: '#1f7a47',
-    letterSpacing: 2,
+    fontWeight: '600',
+    color: colors.muted,
+    letterSpacing: 2.5,
     marginBottom: 8,
   },
   input: {
     borderWidth: 1,
-    borderColor: '#e0e0e0',
-    borderRadius: 6,
-    padding: 14,
-    fontSize: 15,
-    marginBottom: 20,
-    backgroundColor: '#ffffff',
-    color: '#1a1a1a',
-    fontWeight: '300',
-  },
-  button: {
-    backgroundColor: '#2d9e5f',
-    padding: 15,
-    borderRadius: 4,
-    alignItems: 'center',
-  },
-  disabledButton: {
-    backgroundColor: 'rgba(45,158,95,0.25)',
-  },
-  buttonText: {
-    color: 'white',
-    fontSize: 14,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.sm,
+    paddingHorizontal: 16,
+    minHeight: 56,
+    fontFamily: fonts.display,
+    fontSize: 24,
     fontWeight: '600',
-    letterSpacing: 0.5,
+    marginBottom: 20,
+    backgroundColor: colors.surface,
+    color: colors.ink,
   },
   errorText: {
-    color: '#c62828',
+    color: colors.danger,
     fontSize: 14,
     marginTop: -8,
     marginBottom: 14,
   },
   hint: {
-    color: '#555',
+    color: colors.muted,
     fontSize: 13,
     marginTop: 14,
     textAlign: 'center',

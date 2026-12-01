@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, StyleSheet } from 'react-native';
+import Text from './Text';
 import { useOutbox, retryNow, dismissRejection } from '../services/scoreOutbox';
 
 // Shown on scoring screens whenever a score hasn't reached the server

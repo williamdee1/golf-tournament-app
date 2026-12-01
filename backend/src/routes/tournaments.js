@@ -78,6 +78,73 @@ const canScoreFor = (tournament, user, targetPlayerId, courseId) =>
 const isLockedFor = (tournament, user) => tournament.status === 'completed' && tournament.createdBy !== user.id;
 const LOCKED_ERROR = { error: 'This tournament has ended' };
 
+// A player's handicap index (from their profile) becomes their course handicap on a course that has
+// none yet, when they're put on a scorecard or first score there. Rounds already played keep theirs.
+const applyDefaultHandicap = (tournament, playerId, courseId) => {
+  if (tournament.handicaps?.[playerId]?.[courseId] !== undefined) return;
+  const user = authRouter.users.find(u => u.id === playerId);
+  const index = Number(user?.handicapIndex);
+  if (user?.handicapIndex === null || user?.handicapIndex === undefined || !Number.isFinite(index)) return;
+  if (!tournament.handicaps) tournament.handicaps = {};
+  if (!tournament.handicaps[playerId]) tournament.handicaps[playerId] = {};
+  tournament.handicaps[playerId][courseId] = Math.min(54, Math.max(0, Math.round(index)));
+};
+
+const GUEST_ID = /^guest_[a-z0-9]{1,16}$/;
+
+// Guest ids are made by the app ("guest_" + random) and become keys in guestScores
+const sanitizeGuests = (guestPlayers) => (Array.isArray(guestPlayers) ? guestPlayers : [])
+  .filter(g => g && GUEST_ID.test(g.id) && typeof g.name === 'string' && g.name.trim())
+  .map(g => ({ id: g.id, name: g.name.trim().slice(0, 40) }))
+  .filter((g, i, all) => all.findIndex(o => o.id === g.id) === i);
+
+// Side game: the best X Stableford scores per hole added up, or two teams' totals per hole.
+// It's worked out from the scores, so one added part-way through a round covers the holes already played.
+const sanitizeSideGame = (sideGame, playerIds) => {
+  if (!sideGame || typeof sideGame !== 'object') return null;
+  if (sideGame.type === 'topX') {
+    return { type: 'topX', x: [1, 2, 3].includes(sideGame.x) ? sideGame.x : 1 };
+  }
+  if (sideGame.type === 'team') {
+    const teamAssignments = {};
+    for (const playerId of playerIds) {
+      const team = sideGame.teamAssignments?.[playerId];
+      if (team === 0 || team === 1) teamAssignments[playerId] = team;
+    }
+    return { type: 'team', teamAssignments };
+  }
+  return null;
+};
+
+// Sets who's on a scorecard (registered players first, then guests)
+const setScorecardPlayers = (tournament, scorecard, players, guests) => {
+  scorecard.playerIds = [...players.map(p => p.id), ...guests.map(g => g.id)];
+  scorecard.playerNames = {
+    ...Object.fromEntries(players.map(p => [p.id, p.username])),
+    ...Object.fromEntries(guests.map(g => [g.id, g.name])),
+  };
+  scorecard.guestPlayers = guests;
+  players.forEach(p => applyDefaultHandicap(tournament, p.id, scorecard.courseId));
+};
+
+// Keeps the copies of a player's name and handicap index stored in tournaments up to date
+const updateUserInTournaments = (user) => {
+  for (const tournament of tournaments) {
+    for (const player of tournament.players || []) {
+      if (player.id === user.id) {
+        player.username = user.username;
+        player.handicapIndex = user.handicapIndex;
+      }
+    }
+    if (tournament.createdBy === user.id) tournament.createdByName = user.username;
+    for (const scorecard of tournament.scorecards || []) {
+      if (scorecard.createdBy === user.id) scorecard.createdByName = user.username;
+      if (scorecard.playerNames && Object.hasOwn(scorecard.playerNames, user.id)) scorecard.playerNames[user.id] = user.username;
+    }
+  }
+  return saveTournaments();
+};
+
 // Final standings and stats for the end-of-tournament email, ranked the same way as the app's leaderboards
 const buildTournamentSummary = (tournament) => {
   const courses = tournament.courses || [];
@@ -230,6 +297,7 @@ const transferTournaments = (from, to) => {
 };
 
 router.findScoreConflict = findScoreConflict;
+router.updateUserInTournaments = updateUserInTournaments;
 router.transferTournaments = transferTournaments;
 
 // Create new tournament
@@ -1010,13 +1078,9 @@ router.post('/:id/scorecards', authRouter.authenticateUser, (req, res) => {
     if (!course) return res.status(404).json({ error: 'Course not found in tournament' });
 
     const validPlayers = Array.isArray(playerIds)
-      ? playerIds.map(pid => tournament.players.find(p => p.id === pid)).filter(Boolean)
+      ? [...new Set(playerIds)].map(pid => tournament.players.find(p => p.id === pid)).filter(Boolean)
       : [];
-
-    // Guest ids are made by the app ("guest_" + random) and become keys in guestScores
-    const guests = (Array.isArray(guestPlayers) ? guestPlayers : [])
-      .filter(g => g && /^guest_[a-z0-9]{1,16}$/.test(g.id) && typeof g.name === 'string' && g.name.trim())
-      .map(g => ({ id: g.id, name: g.name.trim().slice(0, 40) }));
+    const guests = sanitizeGuests(guestPlayers);
 
     if (validPlayers.length === 0 && guests.length === 0) {
       return res.status(400).json({ error: 'At least one player is required' });
@@ -1029,20 +1093,12 @@ router.post('/:id/scorecards', authRouter.authenticateUser, (req, res) => {
       courseName: course.name,
       createdBy: user.id,
       createdByName: user.username,
-      playerIds: [
-        ...validPlayers.map(p => p.id),
-        ...guests.map(g => g.id),
-      ],
-      playerNames: {
-        ...Object.fromEntries(validPlayers.map(p => [p.id, p.username])),
-        ...Object.fromEntries(guests.map(g => [g.id, g.name])),
-      },
-      guestPlayers: guests,
       guestScores: {},
       guestHandicaps: {},
-      sideGame: sideGame || null,
       createdAt: new Date().toISOString()
     };
+    setScorecardPlayers(tournament, newScorecard, validPlayers, guests);
+    newScorecard.sideGame = sanitizeSideGame(sideGame, newScorecard.playerIds);
 
     if (!tournaments[tournamentIndex].scorecards) tournaments[tournamentIndex].scorecards = [];
     tournaments[tournamentIndex].scorecards.push(newScorecard);
@@ -1055,6 +1111,46 @@ router.post('/:id/scorecards', authRouter.authenticateUser, (req, res) => {
   } catch (error) {
     console.error('❌ Create scorecard error:', error);
     res.status(500).json({ error: 'Failed to create scorecard', message: error.message });
+  }
+});
+
+// Change a scorecard after it's been created: who's on it (players and guests) and its side game.
+// Fields left out of the request stay as they are. A removed guest's scores are kept, just not shown.
+router.put('/:id/scorecards/:scorecardId', authRouter.authenticateUser, async (req, res) => {
+  try {
+    const { id, scorecardId } = req.params;
+    const { playerIds, guestPlayers, sideGame } = req.body;
+    const user = req.user;
+
+    const tournament = tournaments.find(t => t.id === id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    const scorecard = (tournament.scorecards || []).find(sc => sc.id === scorecardId);
+    if (!scorecard) return res.status(404).json({ error: 'Scorecard not found' });
+
+    const canEdit = scorecard.playerIds.includes(user.id) || scorecard.createdBy === user.id || tournament.createdBy === user.id;
+    if (!canEdit) return res.status(403).json({ error: 'Only players on this scorecard can change it' });
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
+
+    const currentGuests = scorecard.guestPlayers || [];
+    const players = Array.isArray(playerIds)
+      ? [...new Set(playerIds)].map(pid => tournament.players.find(p => p.id === pid)).filter(Boolean)
+      : scorecard.playerIds.filter(pid => !GUEST_ID.test(pid)).map(pid => tournament.players.find(p => p.id === pid)).filter(Boolean);
+    const guests = guestPlayers !== undefined ? sanitizeGuests(guestPlayers) : currentGuests;
+    if (players.length === 0 && guests.length === 0) {
+      return res.status(400).json({ error: 'A scorecard needs at least one player' });
+    }
+
+    setScorecardPlayers(tournament, scorecard, players, guests);
+    scorecard.sideGame = sanitizeSideGame(sideGame !== undefined ? sideGame : scorecard.sideGame, scorecard.playerIds);
+
+    if (!(await saveTournaments())) {
+      return res.status(500).json({ error: 'Failed to save the scorecard' });
+    }
+    console.log(`✅ Scorecard ${scorecardId} updated by ${user.username} (${scorecard.playerIds.length} players, side game: ${scorecard.sideGame?.type || 'none'})`);
+    res.json({ success: true, scorecard, tournament });
+  } catch (error) {
+    console.error('❌ Update scorecard error:', error);
+    res.status(500).json({ error: 'Failed to update scorecard', message: error.message });
   }
 });
 
@@ -1314,6 +1410,7 @@ router.put('/:id/scores/:courseId/:holeNumber', authRouter.authenticateUser, asy
       delete tournaments[tournamentIndex].scores[playerId][courseId][holeNumber];
     } else {
       tournaments[tournamentIndex].scores[playerId][courseId][holeNumber] = score;
+      applyDefaultHandicap(tournament, playerId, courseId);
     }
     if (!(await saveTournaments())) {
       return res.status(500).json({ error: 'Failed to save score' });

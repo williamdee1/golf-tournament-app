@@ -123,15 +123,15 @@ export const formatToPar = (toPar: number | null): string =>
 
 export const formatAverage = (average: number | null): string => (average === null ? '-' : average.toFixed(1));
 
-// How a gross score is shown against par. Colour plus the usual scorecard shapes (circles under
-// par, squares over) so the two can be told apart without relying on colour.
-export type ScoreLook = { label: string; color: string; shape: 'circle' | 'doubleCircle' | 'none' | 'square' | 'doubleSquare' };
+// How a gross score is shown against par: the scorecard colours (eagle purple, birdie red, par plain,
+// bogey blue, double bogey or worse dark blue), in the deeper Clubhouse shades
+export type ScoreLook = { label: string; fill: string | null; text: string; color: string };
 
 export const scoreLook = (score: number, par: number): ScoreLook => {
   const diff = score - par;
-  if (diff <= -2) return { label: diff === -2 ? 'Eagle' : 'Albatross', color: '#7b1fa2', shape: 'doubleCircle' };
-  if (diff === -1) return { label: 'Birdie', color: '#c62828', shape: 'circle' };
-  if (diff === 0) return { label: 'Par', color: '#2e7d32', shape: 'none' };
-  if (diff === 1) return { label: 'Bogey', color: '#1565c0', shape: 'square' };
-  return { label: diff === 2 ? 'Double' : `+${diff}`, color: '#0d47a1', shape: 'doubleSquare' };
+  if (diff <= -2) return { label: diff === -2 ? 'Eagle' : 'Albatross', fill: '#5B3A8C', text: '#FFFFFF', color: '#5B3A8C' };
+  if (diff === -1) return { label: 'Birdie', fill: '#A3322A', text: '#FFFFFF', color: '#A3322A' };
+  if (diff === 0) return { label: 'Par', fill: null, text: '#1C211D', color: '#0F3B2C' };
+  if (diff === 1) return { label: 'Bogey', fill: '#3E5F8A', text: '#FFFFFF', color: '#3E5F8A' };
+  return { label: diff === 2 ? 'Double' : `+${diff}`, fill: '#1F3350', text: '#FFFFFF', color: '#1F3350' };
 };

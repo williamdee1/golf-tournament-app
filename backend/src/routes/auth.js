@@ -462,6 +462,53 @@ const authenticateUser = (req, res, next) => {
   next();
 };
 
+// Change your display name and/or handicap index. The index becomes your course handicap on courses
+// you haven't got one for yet. Renaming also updates your name in every tournament.
+router.put('/me', authenticateUser, async (req, res) => {
+  try {
+    const { username, handicapIndex } = req.body;
+    const user = req.user;
+
+    let newName = user.username;
+    if (username !== undefined) {
+      newName = String(username).replace(/\s+/g, ' ').trim();
+      if (newName.length < 2 || newName.length > 24) {
+        return res.status(400).json({ error: 'Your name must be 2 to 24 characters' });
+      }
+      if (users.some(u => u.id !== user.id && u.username.toLowerCase() === newName.toLowerCase())) {
+        return res.status(409).json({ error: 'That name is already taken' });
+      }
+    }
+
+    let newIndex = user.handicapIndex ?? null;
+    if (handicapIndex !== undefined) {
+      if (handicapIndex === null || handicapIndex === '') {
+        newIndex = null;
+      } else {
+        const value = Number(handicapIndex);
+        if (!Number.isFinite(value) || value < -10 || value > 54) {
+          return res.status(400).json({ error: 'Handicap index must be between -10 and 54' });
+        }
+        newIndex = Math.round(value * 10) / 10;
+      }
+    }
+
+    user.username = newName;
+    user.handicapIndex = newIndex;
+    // Required here rather than at the top because tournaments.js requires this file
+    const savedTournaments = await require('./tournaments').updateUserInTournaments(user);
+    if (!(await saveUsers()) || !savedTournaments) {
+      return res.status(500).json({ error: 'Failed to save your profile' });
+    }
+
+    console.log(`✅ Profile updated: ${user.username} (index ${user.handicapIndex ?? 'not set'})`);
+    res.json({ success: true, user: publicUser(user) });
+  } catch (error) {
+    console.error('❌ Update profile error:', error);
+    res.status(500).json({ error: 'Failed to update profile', message: error.message });
+  }
+});
+
 // For someone who signed in with Google/Apple and created a new account instead of linking their
 // old one: moves this sign-in, and everything the new account has in tournaments, onto their old
 // username/password account, deletes the new account and switches the session over.

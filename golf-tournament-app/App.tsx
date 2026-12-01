@@ -9,8 +9,11 @@ import CourseScorecard from './src/screens/CourseScorecard';
 import GroupScorecard from './src/screens/GroupScorecard';
 import FullLeaderboard from './src/screens/FullLeaderboard';
 import RoundLeaderboard from './src/screens/RoundLeaderboard';
+import { colors, loadWebFonts } from './src/theme';
 
 const isWeb = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+
+loadWebFonts();
 
 
 type HistoryState = { appNav: true; screen: string; params: any; index: number };
@@ -198,7 +201,7 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#dfe6df',
+    backgroundColor: '#E8E2D3',
   },
   // On a wide (desktop) browser keep the app phone-to-tablet width rather than stretching
   page: {
@@ -206,6 +209,6 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 720,
     alignSelf: 'center',
-    backgroundColor: '#f0f3f0',
+    backgroundColor: colors.ground,
   },
 });

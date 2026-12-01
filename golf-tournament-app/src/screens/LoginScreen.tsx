@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
-  Text,
   StyleSheet,
   TouchableOpacity,
   TextInput,
@@ -12,7 +11,9 @@ import {
   Animated,
   Image,
 } from 'react-native';
+import Text from '../components/Text';
 import { AppNavigation } from '../navigation/types';
+import { colors, fonts, stripes } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
 import {
   SocialProvider,
@@ -64,7 +65,7 @@ function MinimalInput({ placeholder, value, onChangeText, secureTextEntry, keybo
             Platform.OS === 'web' ? ({
               outlineStyle: 'none',
               // Override browser autofill blue — must be a solid colour, not transparent
-              WebkitBoxShadow: '0 0 0 30px #1e3d28 inset',
+              WebkitBoxShadow: '0 0 0 30px #12392a inset',
               WebkitTextFillColor: '#ffffff',
               caretColor: '#ffffff',
             } as any) : {},
@@ -445,11 +446,8 @@ export default function LoginScreen({ navigation, onLogin }: Props) {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    // Linear gradient via backgroundImage on web; solid fallback on native
-    backgroundColor: '#062612',
-    ...(Platform.OS === 'web' ? {
-      backgroundImage: 'linear-gradient(180deg, #062612 0%, #113d23 100%)' as any,
-    } : {}),
+    backgroundColor: colors.green,
+    ...stripes,
   },
 
   scroll: {
@@ -468,35 +466,36 @@ const styles = StyleSheet.create({
     marginBottom: 52,
   },
   heroTitle: {
-    fontSize: 52,
-    fontWeight: '400',
-    color: '#ffffff',
-    letterSpacing: -0.5,
+    fontFamily: fonts.display,
+    fontSize: 64,
+    fontWeight: '600',
+    color: colors.cream,
     textAlign: 'center',
     marginBottom: 14,
   },
   tagline: {
-    fontSize: 10,
+    fontFamily: fonts.body,
+    fontSize: 11,
     fontWeight: '600',
-    color: 'rgba(255,255,255,0.32)',
+    color: colors.brassLight,
     letterSpacing: 5,
     textAlign: 'center',
   },
 
   // ── Card ──
   card: {
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderRadius: 6,
+    backgroundColor: 'rgba(8,30,22,0.72)',
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(201,166,107,0.35)',
     padding: 36,
   },
 
   // ── Button ──
   button: {
-    backgroundColor: '#2d9e5f',
+    backgroundColor: colors.cream,
     paddingVertical: 15,
-    borderRadius: 4,
+    borderRadius: 999,
     alignItems: 'center',
     marginTop: 12,
     marginBottom: 24,
@@ -504,13 +503,13 @@ const styles = StyleSheet.create({
     transitionDuration: '200ms' as any,
   },
   buttonDisabled: {
-    backgroundColor: 'rgba(45,158,95,0.25)',
+    opacity: 0.4,
   },
   buttonText: {
-    color: '#ffffff',
-    fontSize: 14,
+    color: colors.green,
+    fontSize: 15,
     fontWeight: '600',
-    letterSpacing: 1,
+    letterSpacing: 0.3,
   },
 
   // ── Toggle ──
@@ -525,7 +524,7 @@ const styles = StyleSheet.create({
 
   secondaryButton: {
     paddingVertical: 15,
-    borderRadius: 4,
+    borderRadius: 999,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.25)',
@@ -571,9 +570,10 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   socialStepTitle: {
-    color: '#ffffff',
-    fontSize: 18,
-    fontWeight: '400',
+    fontFamily: fonts.display,
+    color: colors.cream,
+    fontSize: 26,
+    fontWeight: '600',
     textAlign: 'center',
     marginBottom: 8,
   },

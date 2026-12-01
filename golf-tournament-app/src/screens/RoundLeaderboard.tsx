@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
+import Text from '../components/Text';
+import { ClubHeader } from '../components/ui';
+import { colors, fonts, radius } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
 import { AppNavigation, AppRoute } from '../navigation/types';
 import { roundStats, formatToPar } from '../utils/scoring';
@@ -90,17 +93,11 @@ export default function RoundLeaderboard({ navigation, route, sessionToken }: Pr
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-          <Text style={styles.backButtonText}>← Back</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>{course.name}</Text>
-        <Text style={styles.subtitle}>ROUND LEADERBOARD</Text>
-      </View>
+      <ClubHeader onBack={() => navigation.goBack()} eyebrow="ROUND LEADERBOARD" title={course.name} meta={tournamentName} />
 
       {loading && !tournament ? (
         <View style={styles.loadingState}>
-          <ActivityIndicator color="#2d9e5f" />
+          <ActivityIndicator color={colors.green} />
         </View>
       ) : (
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
@@ -109,7 +106,7 @@ export default function RoundLeaderboard({ navigation, route, sessionToken }: Pr
               {loading ? 'Updating...' : error || 'Tap a player to see their card'}
             </Text>
             <TouchableOpacity style={styles.refreshButton} onPress={load} disabled={loading} activeOpacity={0.7}>
-              {loading ? <ActivityIndicator color="#1f7a47" size="small" /> : <Text style={styles.refreshText}>{error ? 'Retry' : '↻ Refresh'}</Text>}
+              {loading ? <ActivityIndicator color={colors.green} size="small" /> : <Text style={styles.refreshText}>{error ? 'Retry' : '↻ Refresh'}</Text>}
             </TouchableOpacity>
           </View>
 
@@ -169,64 +166,33 @@ export default function RoundLeaderboard({ navigation, route, sessionToken }: Pr
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f0f3f0',
-  },
-  header: {
-    backgroundColor: '#062612',
-    paddingHorizontal: 20,
-    paddingTop: 52,
-    paddingBottom: 24,
-  },
-  backButton: {
-    alignSelf: 'flex-start',
-    minHeight: 44,
-    justifyContent: 'center',
-    marginTop: -12,
-    marginBottom: 4,
-  },
-  backButtonText: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 15,
-    fontWeight: '500',
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '300',
-    color: 'white',
-    marginBottom: 4,
-    letterSpacing: -0.3,
-  },
-  subtitle: {
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.75)',
-    letterSpacing: 2.5,
-    fontWeight: '600',
+    backgroundColor: colors.ground,
   },
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 14,
   },
   statusText: {
     flex: 1,
     fontSize: 13,
-    color: '#666',
+    color: colors.muted,
   },
   errorText: {
-    color: '#c62828',
+    color: colors.danger,
   },
   refreshButton: {
     minHeight: 40,
-    minWidth: 96,
+    minWidth: 104,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 4,
+    borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: '#2d9e5f',
+    borderColor: colors.green,
   },
   refreshText: {
-    color: '#1f7a47',
+    color: colors.green,
     fontSize: 14,
     fontWeight: '600',
   },
@@ -236,57 +202,55 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   card: {
-    backgroundColor: 'white',
-    borderRadius: 6,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.06)',
   },
   headerRow: {
-    backgroundColor: '#062612',
-    paddingVertical: 10,
-    paddingHorizontal: 14,
+    backgroundColor: colors.surfaceSunk,
+    minHeight: 40,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 50,
-    paddingVertical: 13,
-    paddingHorizontal: 14,
+    minHeight: 56,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    borderBottomColor: colors.hairline,
   },
-  rowAlt: {
-    backgroundColor: '#f7f9f7',
-  },
+  rowAlt: {},
   headerText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
-    color: 'rgba(255,255,255,0.9)',
-    letterSpacing: 0.5,
+    color: colors.muted,
+    letterSpacing: 0.6,
   },
   rankText: {
-    fontSize: 14,
-    color: '#666',
-    fontWeight: '500',
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.muted,
   },
   playerText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '500',
-    color: '#1a2e1b',
+    color: colors.ink,
   },
   mutedText: {
     fontSize: 13,
-    color: '#767676',
+    color: colors.muted,
   },
   toParText: {
-    fontSize: 14,
+    fontFamily: fonts.display,
+    fontSize: 20,
     fontWeight: '600',
-    color: '#1f7a47',
+    color: colors.green,
   },
   pointsText: {
-    fontSize: 14,
+    fontFamily: fonts.display,
+    fontSize: 22,
     fontWeight: '600',
-    color: '#064E3B',
+    color: colors.ink,
   },
 });

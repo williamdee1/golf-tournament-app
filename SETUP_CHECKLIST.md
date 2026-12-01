@@ -95,6 +95,12 @@ Needs a paid Apple Developer Program membership ($99/year). Apple sign-in does *
 - [ ] Switch airplane mode off: the banner disappears within a few seconds and the score shows on the leaderboard
 - [ ] With a second phone on the same group scorecard, enter a score on one: it shows on the other within 30 seconds
 
+**New scorecard features** (on your phone)
+- [ ] Hold **+** on a player: it records a pick-up (marked *)
+- [ ] **Edit** on a group scorecard: add a guest and a side game part-way through a round. The Side game tab counts the holes already played
+- [ ] **Whole round** shows every hole for the group without scrolling sideways
+- [ ] Profile (your initial, top right of the home screen): set your handicap index. Your next new scorecard on a course starts with it as your course handicap
+
 **Security clean-up**
 - [ ] Ask Claude to check whether the demo accounts `TestPlayer1` / `TestPlayer2` (password `password123`) exist in production, and remove them if they do. The live site no longer has a password sign-in to try it with
 

@@ -1,41 +1,32 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
+import Text from './Text';
 import { scoreLook } from '../utils/scoring';
+import { colors, fonts } from '../theme';
 
 type Props = {
   score: number;
   par: number;
   size?: number;
   suffix?: string;
+  style?: StyleProp<ViewStyle>;
 };
 
-// A score drawn the way paper scorecards mark it: circled under par, boxed over par (twice for an
-// eagle or a double bogey), as well as coloured, so it can be read without relying on colour
-export default function ScoreMark({ score, par, size = 44, suffix = '' }: Props) {
+// A score in a box coloured by how it compares with par (pars are left plain)
+export default function ScoreMark({ score, par, size = 44, suffix = '', style }: Props) {
   const look = scoreLook(score, par);
-  const text = (
-    <Text style={[styles.text, { color: look.color, fontSize: Math.round(size * 0.5) }]}>
-      {score}{suffix}
-    </Text>
-  );
-  if (look.shape === 'none') {
-    return <View style={[styles.box, { width: size, height: size }]}>{text}</View>;
-  }
-
-  const round = look.shape === 'circle' || look.shape === 'doubleCircle';
-  const frame = (child: React.ReactNode, frameSize: number) => (
-    <View style={[styles.box, {
-      width: frameSize,
-      height: frameSize,
-      borderWidth: 2,
-      borderColor: look.color,
-      borderRadius: round ? frameSize / 2 : 3,
-    }]}>
-      {child}
+  return (
+    <View style={[
+      styles.box,
+      { width: size, height: size, borderRadius: Math.round(size / 5) },
+      look.fill ? { backgroundColor: look.fill } : styles.plain,
+      style,
+    ]}>
+      <Text style={[styles.text, { color: look.text, fontSize: Math.round(size * 0.55), lineHeight: Math.round(size * 0.7) }]}>
+        {score}{suffix}
+      </Text>
     </View>
   );
-  const double = look.shape === 'doubleCircle' || look.shape === 'doubleSquare';
-  return double ? frame(frame(text, size - 8), size) : frame(text, size);
 }
 
 const styles = StyleSheet.create({
@@ -43,7 +34,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  plain: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
   text: {
-    fontWeight: '500',
+    fontFamily: fonts.display,
+    fontWeight: '600',
   },
 });
