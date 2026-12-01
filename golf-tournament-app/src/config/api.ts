@@ -26,6 +26,7 @@ if (typeof window !== 'undefined') {
 export const API_ENDPOINTS = {
   // Authentication
   login: `${API_BASE_URL}/api/auth/login`,
+  me: `${API_BASE_URL}/api/auth/me`,
   register: `${API_BASE_URL}/api/auth/register`,
   authProviders: `${API_BASE_URL}/api/auth/providers`,
   socialLogin: `${API_BASE_URL}/api/auth/social`,

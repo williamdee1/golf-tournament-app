@@ -34,6 +34,9 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
   const [linkPassword, setLinkPassword] = useState('');
   const [isLinking, setIsLinking] = useState(false);
   const [linkError, setLinkError] = useState('');
+  const [showProfile, setShowProfile] = useState(false);
+  // Sign-in methods on this account (e.g. ['google']), loaded when the profile opens
+  const [linkedProviders, setLinkedProviders] = useState<string[] | null>(null);
 
   useEffect(() => {
     if (user && sessionToken) {
@@ -84,6 +87,17 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
       Alert.alert('Error', 'Failed to join tournament. Please try again.');
     } finally {
       setIsJoining(false);
+    }
+  };
+
+  const openProfile = async () => {
+    setShowProfile(true);
+    try {
+      const response = await fetch(API_ENDPOINTS.me, { headers: { 'Authorization': `Bearer ${sessionToken}` } });
+      const data = await response.json();
+      if (data.success) setLinkedProviders(data.user.linkedProviders || []);
+    } catch (error) {
+      console.error('Error loading profile:', error);
     }
   };
 
@@ -191,9 +205,14 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
           <Text style={styles.appTitle}>Caddie</Text>
           <Text style={styles.welcomeText}>Welcome back, {user?.username}</Text>
         </View>
-        <TouchableOpacity style={styles.logoutButton} onPress={onLogout}>
-          <Text style={styles.logoutButtonText}>Sign out</Text>
-        </TouchableOpacity>
+        <View style={styles.headerButtons}>
+          <TouchableOpacity style={styles.profileButton} onPress={openProfile} activeOpacity={0.8}>
+            <Text style={styles.profileButtonText}>{(user?.username || '?').charAt(0).toUpperCase()}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.logoutButton} onPress={onLogout}>
+            <Text style={styles.logoutButtonText}>Sign out</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Action Buttons */}
@@ -273,6 +292,49 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
                 <Text style={styles.modalJoinText}>{isJoining ? 'Joining...' : 'Join'}</Text>
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Profile Modal */}
+      <Modal visible={showProfile} animationType="slide" transparent onRequestClose={() => setShowProfile(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.profileAvatar}>
+              <Text style={styles.profileAvatarText}>{(user?.username || '?').charAt(0).toUpperCase()}</Text>
+            </View>
+            <Text style={styles.modalTitle}>{user?.username}</Text>
+            <Text style={styles.profileDetail}>
+              Handicap index: {user?.handicapIndex ?? 'not set'}
+            </Text>
+            <Text style={styles.profileDetail}>
+              Signs in with: {linkedProviders === null
+                ? '...'
+                : linkedProviders.length > 0
+                ? linkedProviders.map(p => (p === 'google' ? 'Google' : 'Apple')).join(' and ')
+                : 'username and password'}
+            </Text>
+
+            {!!linkedProviders?.length && (
+              <View style={styles.profileSection}>
+                <Text style={styles.sectionTitle}>OLD ACCOUNT</Text>
+                <Text style={styles.profileText}>
+                  Played before with a username and password? Link that account to this sign-in to get its
+                  tournaments and scores back.
+                </Text>
+                <TouchableOpacity
+                  style={styles.profileLinkButton}
+                  onPress={() => { setShowProfile(false); setShowLinkModal(true); }}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.outlineButtonText}>Link your old account</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            <TouchableOpacity style={[styles.modalCancelButton, { marginTop: 20 }]} onPress={() => setShowProfile(false)}>
+              <Text style={styles.modalCancelText}>Close</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -402,6 +464,69 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     letterSpacing: 0.5,
+  },
+
+  // Profile
+  headerButtons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  profileButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  profileAvatar: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#062612',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    marginBottom: 12,
+  },
+  profileAvatarText: {
+    color: '#ffffff',
+    fontSize: 22,
+    fontWeight: '500',
+  },
+  profileDetail: {
+    fontSize: 13,
+    color: '#888',
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  profileSection: {
+    marginTop: 20,
+    paddingTop: 20,
+    borderTopWidth: 1,
+    borderTopColor: '#f0f0f0',
+  },
+  profileText: {
+    fontSize: 13,
+    color: '#666',
+    lineHeight: 19,
+    marginTop: 8,
+    marginBottom: 14,
+  },
+  profileLinkButton: {
+    paddingVertical: 13,
+    borderRadius: 4,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#2d9e5f',
   },
 
   // Link old account

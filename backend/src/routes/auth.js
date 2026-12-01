@@ -319,7 +319,8 @@ router.get('/me', (req, res) => {
       user: {
         id: user.id,
         username: user.username,
-        handicapIndex: user.handicapIndex
+        handicapIndex: user.handicapIndex,
+        linkedProviders: Object.keys(user.authProviders || {})
       }
     });
 
