@@ -1,13 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, TextInput } from 'react-native';
-import { NavigationProp, RouteProp } from '@react-navigation/native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput } from 'react-native';
+import { AppNavigation, AppRoute } from '../navigation/types';
 import { API_ENDPOINTS } from '../config/api';
 import { queueSave, pendingValue, useOutbox } from '../services/scoreOutbox';
 import SaveStatusBanner from '../components/SaveStatusBanner';
+import ScoreMark from '../components/ScoreMark';
+import { showAlert } from '../utils/notify';
+import { stablefordPoints, roundStats, scoreLook, formatToPar } from '../utils/scoring';
 
 type Props = {
-  navigation: NavigationProp<any>;
-  route: RouteProp<any>;
+  navigation: AppNavigation;
+  route: AppRoute;
   user?: any;
   sessionToken?: string;
 };
@@ -100,7 +103,7 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
   // A null score clears the hole.
   const saveScore = (holeNumber: number, score: number | null) => {
     if (!tournamentId || !user || !sessionToken) {
-      Alert.alert('Error', 'You must be logged in to save scores');
+      showAlert('Not signed in', 'Sign in again to save scores.');
       return;
     }
 
@@ -134,63 +137,15 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
 
     const handicap = parseInt(handicapText);
     if (!isNaN(handicap) && handicap >= 0 && handicap <= 54) {
-      console.log('Saving course handicap:', handicap);
       saveCourseHandicap(handicap);
     }
   };
 
-  const calculateStablefordPoints = (score: number | undefined, holePar: number, holeHandicap: number, courseHandicapValue: number): number => {
-    if (!score || courseHandicapValue === undefined) return 0;
-
-    // Calculate strokes received: base strokes for every full 18, plus extra on hardest holes
-    const strokesReceived = Math.floor(courseHandicapValue / 18) + (holeHandicap <= (courseHandicapValue % 18) ? 1 : 0);
-    const adjustedPar = holePar + strokesReceived;
-
-    // Stableford scoring:
-    // 4+ under adjusted par = 6 points
-    // 3 under adjusted par = 5 points
-    // 2 under adjusted par = 4 points
-    // 1 under adjusted par = 3 points
-    // Adjusted par = 2 points
-    // 1 over adjusted par = 1 point
-    // 2+ over adjusted par = 0 points
-    const difference = score - adjustedPar;
-
-    if (difference <= -4) return 6; // 4+ under
-    if (difference === -3) return 5; // 3 under
-    if (difference === -2) return 4; // 2 under (Eagle)
-    if (difference === -1) return 3; // 1 under (Birdie)
-    if (difference === 0) return 2;  // Par
-    if (difference === 1) return 1;  // 1 over (Bogey)
-    return 0; // 2+ over (Double bogey or worse)
-  };
-
-  const getScoreColors = (score: number | undefined, holePar: number) => {
-    if (!score) return { backgroundColor: '#fff', textColor: '#333' };
-
-    const scoreToPar = score - holePar;
-
-    if (scoreToPar <= -2) {
-      // Eagle or better - Purple
-      return { backgroundColor: '#7B1FA2', textColor: '#fff' };
-    } else if (scoreToPar === -1) {
-      // Birdie - Red
-      return { backgroundColor: '#D32F2F', textColor: '#fff' };
-    } else if (scoreToPar === 0) {
-      // Par - Default
-      return { backgroundColor: '#fff', textColor: '#333' };
-    } else if (scoreToPar === 1) {
-      // Bogey - Blue
-      return { backgroundColor: '#1976D2', textColor: '#fff' };
-    } else {
-      // Double bogey or worse - Dark Blue
-      return { backgroundColor: '#0D47A1', textColor: '#fff' };
-    }
-  };
+  // A handicap that hasn't been entered counts as 0, as on the leaderboards
+  const handicapValue = parseInt(courseHandicap) || 0;
+  const round = roundStats(course.holes || [], scores, handicapValue);
 
   const renderHoles = (holes: Hole[], startIndex: number = 0) => {
-    const courseHandicapValue = parseInt(courseHandicap) || 0;
-
     return (
       <ScrollView horizontal showsHorizontalScrollIndicator={true} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
         <View style={styles.holesContainer}>
@@ -198,8 +153,10 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
             const holeNumber = hole.number || (startIndex + index + 1);
             const userScore = scores[holeNumber];
             const teeHole = tee?.holes?.[startIndex + index];
-            const stablefordPoints = calculateStablefordPoints(userScore, hole.par, hole.handicap, courseHandicapValue);
-            const scoreColors = getScoreColors(userScore, hole.par);
+            const points = stablefordPoints(userScore, hole.par, hole.handicap, handicapValue);
+            const look = userScore ? scoreLook(userScore, hole.par) : null;
+            const isRound = look?.shape === 'circle' || look?.shape === 'doubleCircle';
+            const isDouble = look?.shape === 'doubleCircle' || look?.shape === 'doubleSquare';
 
             return (
               <View key={holeNumber} style={styles.holeCard}>
@@ -223,11 +180,11 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
                   <TextInput
                     style={[
                       styles.scoreInput,
-                      userScore && styles.scoreInputFilled,
-                      userScore && {
-                        backgroundColor: scoreColors.backgroundColor,
-                        color: scoreColors.textColor,
-                        borderColor: scoreColors.backgroundColor
+                      look && {
+                        color: look.color,
+                        borderColor: look.shape === 'none' ? '#9e9e9e' : look.color,
+                        borderRadius: isRound ? 24 : 4,
+                        borderWidth: isDouble ? 4 : 2,
                       }
                     ]}
                     value={userScore ? userScore.toString() : ''}
@@ -235,34 +192,25 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
                     keyboardType="numeric"
                     maxLength={2}
                     placeholder="-"
-                    placeholderTextColor="#ccc"
+                    placeholderTextColor="#999"
                     returnKeyType="done"
                     selectTextOnFocus={true}
                     autoCorrect={false}
                     autoCapitalize="none"
                   />
                 ) : (
-                  <View style={[
-                    styles.scoreInput,
-                    userScore && styles.scoreInputFilled,
-                    styles.readOnlyScore,
-                    userScore && {
-                      backgroundColor: scoreColors.backgroundColor,
-                      borderColor: scoreColors.backgroundColor
-                    }
-                  ]}>
-                    <Text style={[
-                      styles.scoreText,
-                      userScore && { color: scoreColors.textColor }
-                    ]}>
-                      {userScore ? userScore.toString() : '-'}
-                    </Text>
+                  <View style={styles.readOnlyScore}>
+                    {userScore ? (
+                      <ScoreMark score={userScore} par={hole.par} size={44} />
+                    ) : (
+                      <Text style={styles.scoreText}>-</Text>
+                    )}
                   </View>
                 )}
                 <Text style={styles.holeLabel}>Score</Text>
 
-                <Text style={[styles.stablefordText, stablefordPoints > 0 && styles.stablefordTextFilled]}>
-                  {userScore && courseHandicapValue ? stablefordPoints : '-'}
+                <Text style={[styles.stablefordText, points > 0 && styles.stablefordTextFilled]}>
+                  {userScore ? points : '-'}
                 </Text>
                 <Text style={styles.holeLabel}>Points</Text>
               </View>
@@ -325,41 +273,28 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
           <Text style={styles.summaryValue}>{course.totalPar}</Text>
         </View>
         <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>Your Score</Text>
+          <Text style={styles.summaryLabel}>{isViewingOwnScorecard ? 'Your Score' : 'Score'}</Text>
           <Text style={styles.summaryValue}>
-            {(() => {
-              const totalScore = Object.values(scores).reduce((sum, score) => sum + score, 0);
-              if (totalScore === 0) return '-';
-
-              // Calculate par for holes with scores
-              const parForScoredHoles = course.holes?.reduce((parSum, hole, index) => {
-                const holeNumber = hole.number || (index + 1);
-                if (scores[holeNumber]) {
-                  return parSum + hole.par;
-                }
-                return parSum;
-              }, 0) || 0;
-
-              const scoreToPar = totalScore - parForScoredHoles;
-              const scoreToParText = scoreToPar === 0 ? '(E)' :
-                                   scoreToPar > 0 ? `(+${scoreToPar})` :
-                                   `(${scoreToPar})`;
-
-              return `${totalScore} ${scoreToParText}`;
-            })()}
+            {round.holesPlayed > 0 ? `${round.gross} (${formatToPar(round.toPar)})` : '-'}
           </Text>
+          {round.holesPlayed > 0 && !round.complete && (
+            <Text style={styles.summaryThru}>thru {round.holesPlayed}</Text>
+          )}
         </View>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>Stableford Points</Text>
-          <Text style={styles.summaryValue}>
-            {courseHandicap && Object.keys(scores).length > 0 ?
-              course.holes?.reduce((total, hole, index) => {
-                const holeNumber = hole.number || (index + 1);
-                const userScore = scores[holeNumber];
-                return total + calculateStablefordPoints(userScore, hole.par, hole.handicap, parseInt(courseHandicap));
-              }, 0) || '-' : '-'}
-          </Text>
+          <Text style={styles.summaryValue}>{round.holesPlayed > 0 ? round.points : '-'}</Text>
         </View>
+      </View>
+
+      {/* Key to the score marks */}
+      <View style={styles.legend}>
+        {[[2, 'Eagle'], [3, 'Birdie'], [4, 'Par'], [5, 'Bogey'], [6, 'Double+']].map(([score, label]) => (
+          <View key={label} style={styles.legendItem}>
+            <ScoreMark score={score as number} par={4} size={26} />
+            <Text style={styles.legendText}>{label}</Text>
+          </View>
+        ))}
       </View>
 
       {/* Front 9 */}
@@ -372,7 +307,7 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
       {course.holes?.length > 9 && (
         <View style={styles.nineSection}>
           <Text style={styles.nineTitle}>Back 9</Text>
-          {renderHoles(course.holes.slice(9, 18), 9)}
+          {renderHoles(course.holes.slice(9), 9)}
         </View>
       )}
 
@@ -388,17 +323,21 @@ const styles = StyleSheet.create({
 
   // Header
   header: {
-    backgroundColor: '#1b5e20',
+    backgroundColor: '#062612',
     paddingHorizontal: 20,
     paddingTop: 52,
     paddingBottom: 20,
   },
   backButton: {
-    marginBottom: 14,
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    justifyContent: 'center',
+    marginTop: -12,
+    marginBottom: 6,
   },
   backButtonText: {
-    color: 'rgba(255,255,255,0.75)',
-    fontSize: 14,
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 15,
     fontWeight: '500',
   },
   headerTop: {
@@ -456,8 +395,11 @@ const styles = StyleSheet.create({
     color: '#ffffff',
   },
   readOnlyScore: {
+    width: 48,
+    height: 48,
     justifyContent: 'center',
     alignItems: 'center',
+    marginBottom: 2,
   },
   readOnlyHandicap: {
     backgroundColor: 'rgba(255,255,255,0.1)',
@@ -488,9 +430,34 @@ const styles = StyleSheet.create({
   summaryItem: {
     alignItems: 'center',
   },
+  summaryThru: {
+    fontSize: 12,
+    color: '#666',
+    marginTop: 2,
+  },
+  legend: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: '#ffffff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e8ece8',
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  legendText: {
+    fontSize: 12,
+    color: '#555',
+  },
   summaryLabel: {
     fontSize: 12,
-    color: '#888',
+    color: '#666',
     marginBottom: 4,
     fontWeight: '500',
   },
@@ -508,7 +475,7 @@ const styles = StyleSheet.create({
   nineTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#1b5e20',
+    color: '#062612',
     marginBottom: 12,
     letterSpacing: 0.5,
   },
@@ -536,7 +503,7 @@ const styles = StyleSheet.create({
   holeNumberText: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#1b5e20',
+    color: '#062612',
     marginBottom: 2,
   },
   parText: {
@@ -557,7 +524,7 @@ const styles = StyleSheet.create({
   },
   holeLabel: {
     fontSize: 10,
-    color: '#aaa',
+    color: '#767676',
     marginBottom: 6,
     textTransform: 'uppercase',
     fontWeight: '600',
@@ -577,17 +544,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 0,
     paddingVertical: 0,
   },
-  scoreInputFilled: {
-    borderColor: '#2e7d32',
-  },
   stablefordText: {
     fontSize: 14,
     fontWeight: 'bold',
-    color: '#aaa',
+    color: '#767676',
     textAlign: 'center',
     marginBottom: 2,
   },
   stablefordTextFilled: {
-    color: '#e64a19',
+    color: '#7b1fa2',
   },
 });

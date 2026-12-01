@@ -12,7 +12,7 @@ import {
   Animated,
   Image,
 } from 'react-native';
-import { NavigationProp } from '@react-navigation/native';
+import { AppNavigation } from '../navigation/types';
 import { API_ENDPOINTS } from '../config/api';
 import {
   SocialProvider,
@@ -24,7 +24,7 @@ import {
 } from '../services/socialAuth';
 
 type Props = {
-  navigation: NavigationProp<any>;
+  navigation: AppNavigation;
   onLogin: (user: any, token: string) => void;
 };
 
@@ -190,7 +190,7 @@ export default function LoginScreen({ navigation, onLogin }: Props) {
         Alert.alert('Error', data.error || 'Authentication failed');
       }
     } catch (error) {
-      Alert.alert('Error', `Failed to connect to server: ${error.message}`);
+      Alert.alert('Error', `Failed to connect to server: ${(error as Error).message}`);
     } finally {
       setIsLoading(false);
     }

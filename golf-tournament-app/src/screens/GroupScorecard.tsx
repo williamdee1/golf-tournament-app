@@ -1,12 +1,24 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, Modal, Alert, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, Modal } from 'react-native';
 import { API_ENDPOINTS } from '../config/api';
+import { AppNavigation, AppRoute } from '../navigation/types';
 import { queueSave, pendingValue, useOutbox } from '../services/scoreOutbox';
 import SaveStatusBanner from '../components/SaveStatusBanner';
+import ScoreMark from '../components/ScoreMark';
+import { confirmAction } from '../utils/notify';
+import { holeNumberOf, isScored, pickupScore, roundStats, scoreLook, stablefordPoints, strokesReceived } from '../utils/scoring';
+
+// One-tap scores, relative to par
+const QUICK_SCORES: { diff: number; label: string }[] = [
+  { diff: -1, label: 'Birdie' },
+  { diff: 0, label: 'Par' },
+  { diff: 1, label: 'Bogey' },
+  { diff: 2, label: 'Double' },
+];
 
 type Props = {
-  navigation: any;
-  route: { params: any };
+  navigation: AppNavigation;
+  route: AppRoute;
   user?: any;
   sessionToken?: string;
 };
@@ -24,16 +36,27 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
   const [submitted, setSubmitted] = useState(scorecard.submitted || false);
   const [activeTab, setActiveTab] = useState<'scoring' | 'sideGame'>('scoring');
   const [submitError, setSubmitError] = useState('');
-  const longPressTimers = useRef<{ [playerId: string]: ReturnType<typeof setTimeout> }>({});
-  const longPressFired = useRef<{ [playerId: string]: boolean }>({});
   const outbox = useOutbox();
+  // When this device last changed a score, handicap or submission (see loadData)
+  const lastEditAt = useRef(0);
 
   const holes = course.holes || [];
   const currentHole = holes[currentHoleIndex];
   const tee = course.tees?.[selectedTeeIndex || 0] || course.tees?.[0];
 
   useEffect(() => {
-    loadData();
+    loadData(true);
+    // Pick up scores entered on the other phones in the group
+    const timer = setInterval(() => loadData(), 30000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') loadData();
+    };
+    const canWatchVisibility = typeof document !== 'undefined' && !!document.addEventListener;
+    if (canWatchVisibility) document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      if (canWatchVisibility) document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   // The server refused a save (e.g. the tournament ended), so show what it actually has
@@ -49,12 +72,16 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     : `score|${tournamentId}|${course.id}|${playerId}|`;
   const keyFor = (playerId: string, holeNumber?: number) => playerKeyPrefix(playerId) + (holeNumber ?? 'hcp');
 
-  const loadData = async () => {
+  // jumpToNextHole: on first load, open the first hole someone still needs a score on
+  const loadData = async (jumpToNextHole = false) => {
+    const startedAt = Date.now();
     try {
       const response = await fetch(API_ENDPOINTS.tournamentDetail(tournamentId), {
         headers: { 'Authorization': `Bearer ${sessionToken}` }
       });
       const data = await response.json();
+      // Something changed on this device while loading, so this copy may be older than the screen
+      if (startedAt < lastEditAt.current) return;
       if (data.success && data.tournament) {
         const t = data.tournament;
         // Find the live scorecard (may have updated guestScores/guestHandicaps)
@@ -87,8 +114,9 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
         }
         setScores(newScores);
         setHandicaps(newHandicaps);
+        if (liveScorecard) setSubmitted(!!liveScorecard.submitted);
 
-        // Jump to the next unscored hole on load
+        if (!jumpToNextHole) return;
         const firstUnscored = holes.findIndex((_: any, i: number) => {
           const hNum = holes[i].number || (i + 1);
           return scorecard.playerIds.some((pid: string) =>
@@ -106,46 +134,33 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     }
   };
 
-  // "Pick up" — minimum score that scores 0 Stableford points
-  const getPickupScore = (par: number, playerId: string, holeSI: number): number => {
-    const h = handicaps[playerId] ?? 0;
-    const strokes = Math.floor(h / 18) + (holeSI <= (h % 18) ? 1 : 0);
-    return par + strokes + 2; // double bogey net = 0 pts
+  const handicapOf = (playerId: string): number => handicaps[playerId] ?? 0;
+
+  // Records a score (null clears the hole). Picking up records the lowest score worth 0 points,
+  // shown with a * on this device.
+  const setScore = (playerId: string, holeNumber: number, score: number | null, pickedUp = false) => {
+    setPickups(prev => ({
+      ...prev,
+      [playerId]: { ...(prev[playerId] || {}), [holeNumber]: pickedUp }
+    }));
+    saveScore(playerId, holeNumber, score);
   };
 
-  const handlePlusPress = (playerId: string, currentScore: number | undefined, holePar: number, holeNumber: number) => {
-    if (longPressFired.current[playerId]) {
-      longPressFired.current[playerId] = false;
-      return;
-    }
-    // First press with no score → go to par, not bogey
-    const next = currentScore === undefined ? holePar : Math.min(20, currentScore + 1);
-    saveScore(playerId, holeNumber, next);
-  };
-
-  const handlePlusPressIn = (playerId: string, holePar: number, holeSI: number, holeNumber: number) => {
-    longPressFired.current[playerId] = false;
-    longPressTimers.current[playerId] = setTimeout(() => {
-      longPressFired.current[playerId] = true;
-      const pickup = getPickupScore(holePar, playerId, holeSI);
-      setPickups(prev => ({
-        ...prev,
-        [playerId]: { ...(prev[playerId] || {}), [holeNumber]: true }
-      }));
-      saveScore(playerId, holeNumber, pickup);
-    }, 600);
-  };
-
-  const handlePlusPressOut = (playerId: string) => {
-    clearTimeout(longPressTimers.current[playerId]);
+  // − and + step from the current score; the first tap on an empty hole gives par, whichever button it is
+  const stepScore = (playerId: string, holeNumber: number, current: number | undefined, par: number, delta: number) => {
+    const next = current === undefined ? par : Math.min(20, Math.max(1, current + delta));
+    setScore(playerId, holeNumber, next);
   };
 
   // Shows the score straight away; the outbox gets it to the server (retrying if the signal drops)
-  const saveScore = (playerId: string, holeNumber: number, score: number) => {
-    setScores(prev => ({
-      ...prev,
-      [playerId]: { ...(prev[playerId] || {}), [holeNumber]: score }
-    }));
+  const saveScore = (playerId: string, holeNumber: number, score: number | null) => {
+    lastEditAt.current = Date.now();
+    setScores(prev => {
+      const playerScores = { ...(prev[playerId] || {}) };
+      if (score === null) delete playerScores[holeNumber];
+      else playerScores[holeNumber] = score;
+      return { ...prev, [playerId]: playerScores };
+    });
     if (guestIds.has(playerId)) {
       queueSave(keyFor(playerId, holeNumber), API_ENDPOINTS.saveGuestScore(tournamentId, scorecard.id, holeNumber),
         { guestId: playerId, score }, sessionToken || '');
@@ -156,6 +171,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
   };
 
   const saveHandicap = (playerId: string, handicap: number) => {
+    lastEditAt.current = Date.now();
     setHandicaps(prev => ({ ...prev, [playerId]: handicap }));
     if (guestIds.has(playerId)) {
       queueSave(keyFor(playerId), API_ENDPOINTS.saveGuestHandicap(tournamentId, scorecard.id),
@@ -163,17 +179,6 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     } else {
       queueSave(keyFor(playerId), API_ENDPOINTS.saveHandicap(tournamentId, course.id),
         { courseHandicap: handicap, targetPlayerId: playerId }, sessionToken || '');
-    }
-  };
-
-  const confirmAction = (message: string, onConfirm: () => void) => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      if (window.confirm(message)) onConfirm();
-    } else {
-      Alert.alert('Confirm', message, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Confirm', onPress: onConfirm },
-      ]);
     }
   };
 
@@ -191,7 +196,10 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
             headers: { 'Authorization': `Bearer ${sessionToken}` },
           });
           const data = await response.json();
-          if (data.success) setSubmitted(true);
+          if (data.success) {
+            lastEditAt.current = Date.now();
+            setSubmitted(true);
+          }
           else setSubmitError(data.error || 'Could not submit the scorecard. Please try again.');
         } catch (error) {
           setSubmitError('No connection. Please try submitting again.');
@@ -214,7 +222,10 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
             headers: { 'Authorization': `Bearer ${sessionToken}` },
           });
           const data = await response.json();
-          if (data.success) setSubmitted(false);
+          if (data.success) {
+            lastEditAt.current = Date.now();
+            setSubmitted(false);
+          }
           else setSubmitError(data.error || 'Could not re-open the scorecard. Please try again.');
         } catch (error) {
           setSubmitError('No connection. Please try again.');
@@ -225,57 +236,9 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     );
   };
 
-  const getStrokesReceived = (playerId: string, holeSI: number): number => {
-    const h = handicaps[playerId] ?? 0;
-    return Math.floor(h / 18) + (holeSI <= (h % 18) ? 1 : 0);
-  };
-
-  const getScoreInfo = (score: number, par: number, diff: number) => {
-    if (diff <= -2) return { label: 'Eagle', color: '#7b1fa2' };
-    if (diff === -1) return { label: 'Birdie', color: '#c62828' };
-    if (diff === 0) return { label: 'Par', color: '#2e7d32' };
-    if (diff === 1) return { label: 'Bogey', color: '#1565c0' };
-    return { label: `+${diff}`, color: '#0d47a1' };
-  };
-
-  const calculateStableford = (score: number, par: number, playerId: string, holeSI: number): number => {
-    const h = handicaps[playerId] ?? 0;
-    const strokes = Math.floor(h / 18) + (holeSI <= (h % 18) ? 1 : 0);
-    const diff = score - (par + strokes);
-    if (diff <= -4) return 6;
-    if (diff === -3) return 5;
-    if (diff === -2) return 4;
-    if (diff === -1) return 3;
-    if (diff === 0) return 2;
-    if (diff === 1) return 1;
-    return 0;
-  };
-
-  const getTotalScore = (playerId: string): number => {
-    return Object.values(scores[playerId] || {}).reduce((sum: number, s: any) =>
-      sum + (typeof s === 'number' ? s : 0), 0);
-  };
-
-  const getHolesCompleted = (playerId: string): number => {
-    return Object.values(scores[playerId] || {}).filter(s => typeof s === 'number' && s > 0).length;
-  };
-
-  const getTotalStableford = (playerId: string): number => {
-    return holes.reduce((total: number, hole: any) => {
-      const hNum = hole.number || (holes.indexOf(hole) + 1);
-      const s = scores[playerId]?.[hNum];
-      if (typeof s !== 'number') return total;
-      return total + calculateStableford(s, hole.par, playerId, hole.handicap || 0);
-    }, 0);
-  };
-
   // Side game: per-hole stableford for a player (uses live scores + handicaps)
-  const stablefordForPlayer = (playerId: string, hole: any): number => {
-    const hNum = hole.number || (holes.indexOf(hole) + 1);
-    const s = scores[playerId]?.[hNum];
-    if (typeof s !== 'number' || s <= 0) return 0;
-    return calculateStableford(s, hole.par, playerId, hole.handicap || 0);
-  };
+  const holePoints = (playerId: string, hole: any, index: number): number =>
+    stablefordPoints(scores[playerId]?.[holeNumberOf(hole, index)], hole.par, hole.handicap, handicapOf(playerId));
 
   // Build side game data for rendering
   const buildSideGameRows = () => {
@@ -283,14 +246,11 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     const sideGame = scorecard.sideGame;
     const allIds = scorecard.playerIds as string[];
 
-    return holes.map((hole: any) => {
-      const hNum = hole.number || (holes.indexOf(hole) + 1);
-      const pts = allIds.map(id => stablefordForPlayer(id, hole));
+    return holes.map((hole: any, index: number) => {
+      const hNum = holeNumberOf(hole, index);
+      const pts = allIds.map(id => holePoints(id, hole, index));
       // True only if at least one player has actually entered a score for this hole
-      const hasScore = allIds.some(id => {
-        const s = scores[id]?.[hNum];
-        return typeof s === 'number' && s > 0;
-      });
+      const hasScore = allIds.some(id => isScored(scores[id]?.[hNum]));
 
       if (sideGame.type === 'topX') {
         const x = sideGame.x || 1;
@@ -302,8 +262,8 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
         const assignments = sideGame.teamAssignments || {};
         const teamA = allIds.filter(id => assignments[id] === 0);
         const teamB = allIds.filter(id => assignments[id] === 1);
-        const sumA = teamA.reduce((s, id) => s + stablefordForPlayer(id, hole), 0);
-        const sumB = teamB.reduce((s, id) => s + stablefordForPlayer(id, hole), 0);
+        const sumA = teamA.reduce((s, id) => s + holePoints(id, hole, index), 0);
+        const sumB = teamB.reduce((s, id) => s + holePoints(id, hole, index), 0);
         return { hNum, par: hole.par, teamA: sumA, teamB: sumB, hasScore };
       }
     });
@@ -317,9 +277,12 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     );
   }
 
-  const holeNumber = currentHole.number || (currentHoleIndex + 1);
+  const holeNumber = holeNumberOf(currentHole, currentHoleIndex);
   const holePar = currentHole.par;
   const holeSI = currentHole.handicap || 0;
+  const isFirstHole = currentHoleIndex === 0;
+  const isLastHole = currentHoleIndex === holes.length - 1;
+  const currentHoleDone = scorecard.playerIds.every((pid: string) => isScored(scores[pid]?.[holeNumber]));
   const holeYardage = tee?.holes?.[currentHoleIndex]?.yards || currentHole.yards || currentHole.yardage;
 
   return (
@@ -329,7 +292,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
 
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => navigation.goBack()}>
+          <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
             <Text style={styles.backButtonText}>← Back</Text>
           </TouchableOpacity>
           <View style={styles.headerBottomRow}>
@@ -350,28 +313,12 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
           </View>
         </View>
 
-        {/* Hole Navigation */}
+        {/* Hole Navigation (Prev/Next are in the bar at the bottom) */}
         <View style={styles.holeNav}>
-          <TouchableOpacity
-            style={[styles.navButton, currentHoleIndex === 0 && styles.navButtonDisabled]}
-            onPress={() => setCurrentHoleIndex(i => Math.max(0, i - 1))}
-            disabled={currentHoleIndex === 0}
-          >
-            <Text style={[styles.navButtonText, currentHoleIndex === 0 && styles.navButtonTextDisabled]}>← Prev</Text>
-          </TouchableOpacity>
-
           <View style={styles.holeInfo}>
             <Text style={styles.holeNumber}>Hole {holeNumber}</Text>
             <Text style={styles.holeTotal}>of {holes.length}</Text>
           </View>
-
-          <TouchableOpacity
-            style={[styles.navButton, currentHoleIndex === holes.length - 1 && styles.navButtonDisabled]}
-            onPress={() => setCurrentHoleIndex(i => Math.min(holes.length - 1, i + 1))}
-            disabled={currentHoleIndex === holes.length - 1}
-          >
-            <Text style={[styles.navButtonText, currentHoleIndex === holes.length - 1 && styles.navButtonTextDisabled]}>Next →</Text>
-          </TouchableOpacity>
         </View>
 
         {/* Hole Details */}
@@ -398,11 +345,10 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.dotsScroll}>
           <View style={styles.dotsRow}>
             {holes.map((_: any, i: number) => {
-              const h = holes[i];
-              const hNum = h.number || (i + 1);
-              const allScored = scorecard.playerIds.every((pid: string) => scores[pid]?.[hNum] !== undefined && scores[pid]?.[hNum] > 0);
+              const hNum = holeNumberOf(holes[i], i);
+              const allScored = scorecard.playerIds.every((pid: string) => isScored(scores[pid]?.[hNum]));
               return (
-                <TouchableOpacity key={i} onPress={() => setCurrentHoleIndex(i)}>
+                <TouchableOpacity key={i} onPress={() => setCurrentHoleIndex(i)} accessibilityLabel={`Hole ${hNum}`}>
                   <View style={[
                     styles.dot,
                     i === currentHoleIndex && styles.dotActive,
@@ -533,16 +479,37 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
           <View style={styles.playersSection}>
           {scorecard.playerIds.map((playerId: string) => {
             const playerName = scorecard.playerNames[playerId] || 'Player';
-            const currentScore = scores[playerId]?.[holeNumber];
+            const rawScore = scores[playerId]?.[holeNumber];
+            const currentScore = isScored(rawScore) ? rawScore : undefined;
+            const pickedUp = currentScore !== undefined && !!pickups[playerId]?.[holeNumber];
             const handicap = handicaps[playerId];
-            const strokesReceived = handicap !== undefined && holeSI > 0 ? getStrokesReceived(playerId, holeSI) : 0;
-            const scoreDiff = currentScore !== undefined ? currentScore - holePar : null;
-            const scoreInfo = scoreDiff !== null ? getScoreInfo(currentScore!, holePar, scoreDiff) : null;
-            const stablefordPts = currentScore !== undefined ? calculateStableford(currentScore, holePar, playerId, holeSI) : null;
-            const totalScore = getTotalScore(playerId);
-            const holesCompleted = getHolesCompleted(playerId);
-            const totalStableford = getTotalStableford(playerId);
+            const strokesThisHole = handicap !== undefined ? strokesReceived(handicap, currentHole.handicap) : 0;
+            const scoreInfo = currentScore !== undefined && holePar ? scoreLook(currentScore, holePar) : null;
+            const stablefordPts = currentScore !== undefined ? stablefordPoints(currentScore, holePar, currentHole.handicap, handicapOf(playerId)) : null;
+            const round = roundStats(holes, scores[playerId], handicapOf(playerId));
             const hasUnsaved = outbox.failedKeys.some(key => key.startsWith(playerKeyPrefix(playerId)));
+
+            const scoreDisplay = (
+              <View style={styles.scoreDisplay}>
+                {currentScore !== undefined ? (
+                  <>
+                    {holePar ? (
+                      <ScoreMark score={currentScore} par={holePar} size={56} suffix={pickedUp ? '*' : ''} />
+                    ) : (
+                      <Text style={styles.scoreValue}>{currentScore}</Text>
+                    )}
+                    <Text style={[styles.scoreLabel, { color: scoreInfo?.color || '#555' }]}>
+                      {pickedUp ? 'Picked up' : scoreInfo?.label}
+                    </Text>
+                    {stablefordPts !== null && (
+                      <Text style={styles.stablefordText}>{stablefordPts} {stablefordPts === 1 ? 'pt' : 'pts'}</Text>
+                    )}
+                  </>
+                ) : (
+                  <Text style={styles.scorePlaceholder}>-</Text>
+                )}
+              </View>
+            );
 
             return (
               <View key={playerId} style={styles.playerCard}>
@@ -550,8 +517,8 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
                   <View style={styles.playerMeta}>
                     <Text style={styles.playerName}>{playerName}</Text>
                     {hasUnsaved && <Text style={styles.unsavedNote}>⚠ Not saved yet</Text>}
-                    {strokesReceived > 0 && (
-                      <Text style={styles.strokesNote}>+{strokesReceived} stroke{strokesReceived > 1 ? 's' : ''} this hole</Text>
+                    {strokesThisHole > 0 && (
+                      <Text style={styles.strokesNote}>+{strokesThisHole} stroke{strokesThisHole > 1 ? 's' : ''} this hole</Text>
                     )}
                   </View>
                   <View style={styles.playerStats}>
@@ -566,86 +533,84 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
                         {handicap !== undefined ? `HCP ${handicap}` : 'Set HCP'}
                       </Text>
                     </TouchableOpacity>
-                    {holesCompleted > 0 && (
+                    {round.holesPlayed > 0 && (
                       <Text style={styles.totalScore}>
-                        {holesCompleted}/{holes.length} · {totalScore}
+                        {round.holesPlayed}/{holes.length} · {round.gross}
                       </Text>
                     )}
                   </View>
                 </View>
 
                 {submitted ? (
-                  <View style={styles.scoreRowReadOnly}>
-                    <View style={[styles.scoreDisplay, scoreInfo && { borderColor: scoreInfo.color }]}>
-                      {currentScore !== undefined ? (
-                        <>
-                          <Text style={[styles.scoreValue, scoreInfo && { color: scoreInfo.color }]}>
-                            {currentScore}{pickups[playerId]?.[holeNumber] ? '*' : ''}
-                          </Text>
-                          <Text style={[styles.scoreLabel, { color: scoreInfo?.color || '#666' }]}>
-                            {scoreInfo?.label}
-                          </Text>
-                          {stablefordPts !== null && (
-                            <Text style={styles.stablefordText}>{stablefordPts} pts</Text>
-                          )}
-                        </>
-                      ) : (
-                        <Text style={styles.scorePlaceholder}>-</Text>
-                      )}
-                    </View>
-                  </View>
+                  <View style={styles.scoreRowReadOnly}>{scoreDisplay}</View>
                 ) : (
-                  <View style={styles.scoreRow}>
-                    <TouchableOpacity
-                      style={styles.scoreBtn}
-                      onPress={() => {
-                        setPickups(prev => {
-                          const updated = { ...prev };
-                          if (updated[playerId]) {
-                            updated[playerId] = { ...updated[playerId], [holeNumber]: false };
-                          }
-                          return updated;
-                        });
-                        saveScore(playerId, holeNumber, Math.max(1, (currentScore ?? holePar) - 1));
-                      }}
-                    >
-                      <Text style={styles.scoreBtnText}>−</Text>
-                    </TouchableOpacity>
+                  <>
+                    <View style={styles.scoreRow}>
+                      <TouchableOpacity
+                        style={styles.scoreBtn}
+                        onPress={() => stepScore(playerId, holeNumber, currentScore, holePar || 4, -1)}
+                        accessibilityLabel={`One less for ${playerName}`}
+                      >
+                        <Text style={styles.scoreBtnText}>−</Text>
+                      </TouchableOpacity>
 
-                    <View style={[styles.scoreDisplay, scoreInfo && { borderColor: scoreInfo.color }]}>
-                      {currentScore !== undefined ? (
-                        <>
-                          <Text style={[styles.scoreValue, scoreInfo && { color: scoreInfo.color }]}>
-                            {currentScore}{pickups[playerId]?.[holeNumber] ? '*' : ''}
-                          </Text>
-                          <Text style={[styles.scoreLabel, { color: scoreInfo?.color || '#666' }]}>
-                            {scoreInfo?.label}
-                          </Text>
-                          {stablefordPts !== null && (
-                            <Text style={styles.stablefordText}>{stablefordPts} pts</Text>
-                          )}
-                        </>
-                      ) : (
-                        <Text style={styles.scorePlaceholder}>-</Text>
-                      )}
+                      {scoreDisplay}
+
+                      <TouchableOpacity
+                        style={styles.scoreBtn}
+                        onPress={() => stepScore(playerId, holeNumber, currentScore, holePar || 4, 1)}
+                        accessibilityLabel={`One more for ${playerName}`}
+                      >
+                        <Text style={styles.scoreBtnText}>+</Text>
+                      </TouchableOpacity>
                     </View>
 
-                    <TouchableOpacity
-                      style={styles.scoreBtn}
-                      onPress={() => handlePlusPress(playerId, currentScore, holePar, holeNumber)}
-                      onPressIn={() => handlePlusPressIn(playerId, holePar, holeSI, holeNumber)}
-                      onPressOut={() => handlePlusPressOut(playerId)}
-                    >
-                      <Text style={styles.scoreBtnText}>+</Text>
-                    </TouchableOpacity>
-                  </View>
+                    {!!holePar && (
+                      <View style={styles.quickRow}>
+                        {QUICK_SCORES.map(({ diff, label }) => {
+                          const value = holePar + diff;
+                          const selected = currentScore === value && !pickedUp;
+                          return (
+                            <TouchableOpacity
+                              key={label}
+                              style={[styles.quickBtn, selected && styles.quickBtnSelected]}
+                              onPress={() => setScore(playerId, holeNumber, value)}
+                              activeOpacity={0.7}
+                            >
+                              <Text style={[styles.quickValue, selected && styles.quickTextSelected]}>{value}</Text>
+                              <Text style={[styles.quickLabel, selected && styles.quickTextSelected]}>{label}</Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                        <TouchableOpacity
+                          style={[styles.quickBtn, pickedUp && styles.quickBtnSelected]}
+                          onPress={() => setScore(playerId, holeNumber, pickupScore(holePar, currentHole.handicap, handicapOf(playerId)), true)}
+                          activeOpacity={0.7}
+                        >
+                          <Text style={[styles.quickValue, pickedUp && styles.quickTextSelected]}>P/U</Text>
+                          <Text style={[styles.quickLabel, pickedUp && styles.quickTextSelected]}>Pick up</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </>
                 )}
 
-                {totalStableford > 0 && (
+                {(round.holesPlayed > 0 || (!submitted && currentScore !== undefined)) && (
                   <View style={styles.stablefordBadgeRow}>
-                    <View style={styles.stablefordBadge}>
-                      <Text style={styles.stablefordBadgeText}>{totalStableford} pts</Text>
-                    </View>
+                    {!submitted && currentScore !== undefined ? (
+                      <TouchableOpacity
+                        style={styles.clearBtn}
+                        onPress={() => setScore(playerId, holeNumber, null)}
+                        accessibilityLabel={`Clear ${playerName}'s score for this hole`}
+                      >
+                        <Text style={styles.clearBtnText}>Clear</Text>
+                      </TouchableOpacity>
+                    ) : <View />}
+                    {round.holesPlayed > 0 && (
+                      <View style={styles.stablefordBadge}>
+                        <Text style={styles.stablefordBadgeText}>{round.points} {round.points === 1 ? 'pt' : 'pts'}</Text>
+                      </View>
+                    )}
                   </View>
                 )}
               </View>
@@ -686,6 +651,32 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
         )}
 
       </ScrollView>
+
+      {/* Hole navigation, kept at the bottom of the screen within thumb reach */}
+      {activeTab === 'scoring' && (
+        <View style={styles.bottomBar}>
+          <TouchableOpacity
+            style={[styles.bottomNavBtn, styles.bottomNavPrev, isFirstHole && styles.navButtonDisabled]}
+            onPress={() => setCurrentHoleIndex(i => Math.max(0, i - 1))}
+            disabled={isFirstHole}
+          >
+            <Text style={[styles.bottomNavPrevText, isFirstHole && styles.navButtonTextDisabled]}>← Prev</Text>
+          </TouchableOpacity>
+          <View style={styles.bottomHoleInfo}>
+            <Text style={styles.bottomHoleText}>Hole {holeNumber}</Text>
+            <Text style={styles.bottomHoleSub}>{holePar ? `Par ${holePar}` : ''}{holeSI > 0 ? ` · SI ${holeSI}` : ''}</Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.bottomNavBtn, currentHoleDone && !isLastHole && styles.bottomNavReady, isLastHole && styles.navButtonDisabled]}
+            onPress={() => setCurrentHoleIndex(i => Math.min(holes.length - 1, i + 1))}
+            disabled={isLastHole}
+          >
+            <Text style={[styles.navButtonText, isLastHole && styles.navButtonTextDisabled]}>
+              {isLastHole ? 'Last hole' : `Hole ${holeNumberOf(holes[currentHoleIndex + 1], currentHoleIndex + 1)} →`}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Handicap Modal */}
       <Modal
@@ -741,11 +732,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#f0f3f0',
   },
   content: {
-    paddingBottom: 40,
+    paddingBottom: 24,
   },
   errorText: {
     padding: 20,
-    color: '#aaa',
+    color: '#666',
     textAlign: 'center',
   },
 
@@ -772,25 +763,31 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   backButton: {
-    marginBottom: 12,
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    justifyContent: 'center',
+    marginTop: -12,
+    marginBottom: 4,
   },
   backButtonText: {
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: 13,
-    fontWeight: '400',
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 15,
+    fontWeight: '500',
   },
   leaderboardBtn: {
     backgroundColor: 'transparent',
     borderRadius: 4,
     paddingHorizontal: 10,
     paddingVertical: 6,
+    minHeight: 44,
+    justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.3)',
+    borderColor: 'rgba(255,255,255,0.5)',
     alignItems: 'center',
   },
   leaderboardBtnText: {
     color: 'white',
-    fontSize: 9,
+    fontSize: 11,
     fontWeight: '600',
     letterSpacing: 1.4,
     textAlign: 'center',
@@ -802,8 +799,8 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   tournamentName: {
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.4)',
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.75)',
     marginTop: 4,
     letterSpacing: 0.3,
   },
@@ -812,10 +809,10 @@ const styles = StyleSheet.create({
   holeNav: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     backgroundColor: 'white',
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(0,0,0,0.06)',
   },
@@ -833,10 +830,10 @@ const styles = StyleSheet.create({
   navButtonText: {
     color: 'white',
     fontWeight: '600',
-    fontSize: 13,
+    fontSize: 15,
   },
   navButtonTextDisabled: {
-    color: '#bbb',
+    color: '#999',
   },
   holeInfo: {
     alignItems: 'center',
@@ -848,8 +845,8 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   holeTotal: {
-    fontSize: 11,
-    color: '#bbb',
+    fontSize: 12,
+    color: '#666',
   },
 
   // Hole Details chips
@@ -872,8 +869,8 @@ const styles = StyleSheet.create({
     minWidth: 70,
   },
   holeDetailLabel: {
-    fontSize: 9,
-    color: '#aaa',
+    fontSize: 10,
+    color: '#666',
     fontWeight: '700',
     letterSpacing: 1.5,
   },
@@ -897,8 +894,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   dot: {
-    width: 34,
-    height: 34,
+    width: 40,
+    height: 40,
     borderRadius: 3,
     backgroundColor: '#ebebeb',
     alignItems: 'center',
@@ -911,9 +908,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#2d9e5f',
   },
   dotText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '500',
-    color: '#bbb',
+    color: '#555',
   },
   dotTextActive: {
     color: 'white',
@@ -946,8 +943,8 @@ const styles = StyleSheet.create({
     color: '#1a2e1b',
   },
   strokesNote: {
-    fontSize: 11,
-    color: '#e65100',
+    fontSize: 12,
+    color: '#c43e00',
     marginTop: 3,
   },
   unsavedNote: {
@@ -963,20 +960,21 @@ const styles = StyleSheet.create({
   handicapBadge: {
     backgroundColor: 'rgba(45,158,95,0.08)',
     borderRadius: 3,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 12,
+    minHeight: 36,
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: 'rgba(45,158,95,0.2)',
   },
   handicapBadgeText: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '600',
-    color: '#2d9e5f',
+    color: '#1f7a47',
     letterSpacing: 0.3,
   },
   totalScore: {
-    fontSize: 11,
-    color: '#bbb',
+    fontSize: 12,
+    color: '#666',
   },
   totalStableford: {
     fontSize: 11,
@@ -985,19 +983,113 @@ const styles = StyleSheet.create({
   },
   stablefordBadgeRow: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginTop: 10,
+  },
+  clearBtn: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  clearBtnText: {
+    fontSize: 13,
+    color: '#666',
+    textDecorationLine: 'underline',
+  },
+  quickRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 12,
+  },
+  quickBtn: {
+    flex: 1,
+    maxWidth: 72,
+    minHeight: 48,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(45,158,95,0.35)',
+    backgroundColor: 'rgba(45,158,95,0.06)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+  },
+  quickBtnSelected: {
+    backgroundColor: '#2d9e5f',
+    borderColor: '#2d9e5f',
+  },
+  quickValue: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#064E3B',
+  },
+  quickLabel: {
+    fontSize: 10,
+    color: '#2f4f3a',
+    marginTop: 1,
+  },
+  quickTextSelected: {
+    color: 'white',
+  },
+  // Bottom hole bar
+  bottomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 14,
+    backgroundColor: 'white',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(0,0,0,0.1)',
+  },
+  bottomNavBtn: {
+    minWidth: 104,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    borderRadius: 4,
+    backgroundColor: '#2d9e5f',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bottomNavPrev: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: '#2d9e5f',
+  },
+  bottomNavPrevText: {
+    color: '#1f7a47',
+    fontWeight: '600',
+    fontSize: 15,
+  },
+  bottomNavReady: {
+    backgroundColor: '#062612',
+  },
+  bottomHoleInfo: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  bottomHoleText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#062612',
+  },
+  bottomHoleSub: {
+    fontSize: 12,
+    color: '#666',
+    marginTop: 1,
   },
   stablefordBadge: {
     backgroundColor: 'rgba(123,31,162,0.08)',
     borderRadius: 3,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderWidth: 1,
     borderColor: 'rgba(123,31,162,0.2)',
   },
   stablefordBadgeText: {
-    fontSize: 11,
+    fontSize: 14,
     fontWeight: '600',
     color: '#7b1fa2',
     letterSpacing: 0.3,
@@ -1026,10 +1118,10 @@ const styles = StyleSheet.create({
   },
   scoreDisplay: {
     width: 110,
-    minHeight: 80,
+    minHeight: 96,
     borderRadius: 6,
     borderWidth: 1.5,
-    borderColor: '#e0e0e0',
+    borderColor: '#e6e6e6',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#fafafa',
@@ -1041,20 +1133,20 @@ const styles = StyleSheet.create({
     color: '#1a1a1a',
   },
   scoreLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     marginTop: 2,
     letterSpacing: 0.3,
   },
   stablefordText: {
-    fontSize: 11,
+    fontSize: 12,
     color: '#7b1fa2',
     fontWeight: '600',
     marginTop: 2,
   },
   scorePlaceholder: {
     fontSize: 32,
-    color: '#ddd',
+    color: '#aaa',
   },
 
   // Score row (read-only when submitted)
@@ -1086,7 +1178,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   submittedBannerSub: {
-    color: 'rgba(255,255,255,0.4)',
+    color: 'rgba(255,255,255,0.75)',
     fontSize: 11,
     marginTop: 2,
     letterSpacing: 0.3,
@@ -1153,7 +1245,7 @@ const styles = StyleSheet.create({
   },
   modalSubtitle: {
     fontSize: 13,
-    color: '#aaa',
+    color: '#666',
     textAlign: 'center',
     marginTop: 4,
     marginBottom: 16,
@@ -1183,7 +1275,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   modalCancelText: {
-    color: '#aaa',
+    color: '#555',
     fontWeight: '500',
     fontSize: 14,
   },
@@ -1218,9 +1310,9 @@ const styles = StyleSheet.create({
     borderBottomColor: '#2d9e5f',
   },
   tabText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
-    color: '#bbb',
+    color: '#767676',
     letterSpacing: 1.2,
   },
   tabTextActive: {

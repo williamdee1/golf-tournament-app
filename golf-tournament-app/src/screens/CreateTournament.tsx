@@ -1,25 +1,50 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, Alert, ScrollView } from 'react-native';
-import { NavigationProp } from '@react-navigation/native';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, ScrollView } from 'react-native';
+import { API_ENDPOINTS } from '../config/api';
+import { AppNavigation, AppRoute } from '../navigation/types';
 
 type Props = {
-  navigation: NavigationProp<any>;
+  navigation: AppNavigation;
+  sessionToken?: string;
 };
 
-export default function CreateTournament({ navigation }: Props) {
+export default function CreateTournament({ navigation, sessionToken }: Props) {
   const [tournamentName, setTournamentName] = useState('');
+  const [isCreating, setIsCreating] = useState(false);
+  const [error, setError] = useState('');
 
-  const createTournament = () => {
-    if (!tournamentName.trim()) {
-      Alert.alert('Error', 'Please enter a tournament name');
-      return;
+  // The tournament is saved straight away, so courses added next are saved as they're added
+  const createTournament = async () => {
+    const name = tournamentName.trim();
+    if (!name || isCreating) return;
+    setIsCreating(true);
+    setError('');
+    try {
+      const response = await fetch(API_ENDPOINTS.tournaments, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, courses: [] }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        // Replace this screen so Back from the new tournament goes home, not back to this form
+        navigation.replace('TournamentDetail', {
+          tournamentId: data.tournament.id,
+          tournamentName: data.tournament.name,
+          isExisting: true,
+          justCreated: true,
+        });
+      } else {
+        setError(data.error || 'Could not create the tournament. Please try again.');
+      }
+    } catch (err) {
+      setError('No connection. Please try again.');
+    } finally {
+      setIsCreating(false);
     }
-
-    navigation.navigate('TournamentDetail', {
-      tournamentName: tournamentName.trim(),
-      tournamentId: Date.now().toString()
-    });
   };
+
+  const canCreate = !!tournamentName.trim() && !isCreating;
 
   return (
     <View style={styles.container}>
@@ -36,20 +61,25 @@ export default function CreateTournament({ navigation }: Props) {
         <TextInput
           style={styles.input}
           placeholder="e.g., Summer Golf Challenge 2026"
-          placeholderTextColor="#bbb"
+          placeholderTextColor="#888"
           value={tournamentName}
           onChangeText={setTournamentName}
+          onSubmitEditing={createTournament}
+          maxLength={80}
           autoFocus
         />
 
+        {!!error && <Text style={styles.errorText}>{error}</Text>}
+
         <TouchableOpacity
-          style={[styles.button, !tournamentName.trim() && styles.disabledButton]}
+          style={[styles.button, !canCreate && styles.disabledButton]}
           onPress={createTournament}
-          disabled={!tournamentName.trim()}
+          disabled={!canCreate}
           activeOpacity={0.85}
         >
-          <Text style={styles.buttonText}>Create Tournament</Text>
+          <Text style={styles.buttonText}>{isCreating ? 'Creating...' : 'Create Tournament'}</Text>
         </TouchableOpacity>
+        <Text style={styles.hint}>Next you'll add courses and share the code with your group.</Text>
       </ScrollView>
     </View>
   );
@@ -67,12 +97,16 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
   },
   backButton: {
-    marginBottom: 16,
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    justifyContent: 'center',
+    marginTop: -10,
+    marginBottom: 6,
   },
   backButtonText: {
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: 13,
-    fontWeight: '400',
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 15,
+    fontWeight: '500',
   },
   headerTitle: {
     fontSize: 28,
@@ -82,8 +116,8 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   headerSubtitle: {
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.4)',
+    fontSize: 13,
+    color: 'rgba(255,255,255,0.75)',
     letterSpacing: 0.3,
   },
   body: {
@@ -91,9 +125,9 @@ const styles = StyleSheet.create({
     paddingTop: 28,
   },
   inputLabel: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
-    color: '#2d9e5f',
+    color: '#1f7a47',
     letterSpacing: 2,
     marginBottom: 8,
   },
@@ -122,5 +156,17 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     letterSpacing: 0.5,
+  },
+  errorText: {
+    color: '#c62828',
+    fontSize: 14,
+    marginTop: -8,
+    marginBottom: 14,
+  },
+  hint: {
+    color: '#555',
+    fontSize: 13,
+    marginTop: 14,
+    textAlign: 'center',
   },
 });

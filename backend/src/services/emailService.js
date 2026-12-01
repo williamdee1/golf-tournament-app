@@ -48,111 +48,9 @@ class EmailService {
     }
   }
 
-  async sendWelcomeEmail(userEmail, username) {
-    const subject = 'Welcome to Golf Tournament App!';
-    const html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <style>
-          body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
-          .container { max-width: 600px; margin: 0 auto; padding: 20px; }
-          .header { background: #2e7d32; color: white; padding: 20px; border-radius: 5px 5px 0 0; }
-          .content { background: #f9f9f9; padding: 20px; border-radius: 0 0 5px 5px; }
-          .button { background: #4caf50; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 10px 0; }
-        </style>
-      </head>
-      <body>
-        <div class="container">
-          <div class="header">
-            <h1>🏌️ Welcome to Golf Tournament App!</h1>
-          </div>
-          <div class="content">
-            <h2>Hello ${username}!</h2>
-            <p>Welcome to the Golf Tournament App! Your account has been successfully created.</p>
-
-            <p><strong>Your login details:</strong></p>
-            <ul>
-              <li><strong>Email:</strong> ${userEmail}</li>
-              <li><strong>Username:</strong> ${username}</li>
-            </ul>
-
-            <p>You can now:</p>
-            <ul>
-              <li>Create golf tournaments with your friends</li>
-              <li>Add golf courses from Portugal and UK</li>
-              <li>Track scores and compete on leaderboards</li>
-              <li>Share tournament IDs to invite others</li>
-            </ul>
-
-            <a href="${process.env.APP_URL}" class="button">🎯 Start Playing Golf!</a>
-
-            <p>Have fun and may the best golfer win!</p>
-            <p>The Golf Tournament App Team</p>
-          </div>
-        </div>
-      </body>
-      </html>
-    `;
-
-    return this.sendEmail(userEmail, subject, html);
-  }
-
-  async sendPasswordResetEmail(userEmail, username, resetToken) {
-    const resetUrl = `${process.env.APP_URL}/reset-password?token=${resetToken}`;
-    const subject = 'Password Reset - Golf Tournament App';
-    const html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <style>
-          body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
-          .container { max-width: 600px; margin: 0 auto; padding: 20px; }
-          .header { background: #ff6b35; color: white; padding: 20px; border-radius: 5px 5px 0 0; }
-          .content { background: #f9f9f9; padding: 20px; border-radius: 0 0 5px 5px; }
-          .button { background: #ff6b35; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 10px 0; }
-          .warning { background: #fff3cd; border: 1px solid #ffeaa7; padding: 10px; border-radius: 5px; margin: 10px 0; }
-        </style>
-      </head>
-      <body>
-        <div class="container">
-          <div class="header">
-            <h1>🔐 Password Reset Request</h1>
-          </div>
-          <div class="content">
-            <h2>Hello ${username}!</h2>
-            <p>We received a request to reset your password for your Golf Tournament App account.</p>
-
-            <p>If you requested this password reset, click the button below:</p>
-
-            <a href="${resetUrl}" class="button">🔑 Reset Your Password</a>
-
-            <div class="warning">
-              <strong>⚠️ Important:</strong>
-              <ul>
-                <li>This link will expire in 1 hour for security reasons</li>
-                <li>If you didn't request this reset, you can safely ignore this email</li>
-                <li>Your password will remain unchanged until you create a new one</li>
-              </ul>
-            </div>
-
-            <p>If the button doesn't work, copy and paste this link into your browser:</p>
-            <p style="word-break: break-all; background: #f0f0f0; padding: 10px; border-radius: 3px;">${resetUrl}</p>
-
-            <p>Happy golfing!</p>
-            <p>The Golf Tournament App Team</p>
-          </div>
-        </div>
-      </body>
-      </html>
-    `;
-
-    return this.sendEmail(userEmail, subject, html);
-  }
-
   async sendTournamentSummaryEmail(to, tournament, summary, tournamentUrl) {
     const { courses, standings, bestRound, mostBirdies, totalEagles } = summary;
-    const winner = standings[0] && standings[0].top3Avg > 0 ? standings[0] : null;
+    const winner = standings[0] && standings[0].top3Avg !== null ? standings[0] : null;
     const endedOn = new Date(tournament.endedAt || Date.now())
       .toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -165,7 +63,9 @@ class EmailService {
       <tr>
         <td style="${td} color: #999999;">${i + 1}</td>
         <td style="${tdLeft} font-weight: 600;">${escapeHtml(s.username)}</td>
-        <td style="${td} color: #064e3b; font-weight: 600;">${s.top3Avg > 0 ? s.top3Avg.toFixed(1) : '-'}</td>
+        <td style="${td} color: #064e3b; font-weight: 600;">${s.top3Avg !== null
+          ? `${s.top3Avg.toFixed(1)}${s.roundsCounted < 3 ? ` <span style="color: #999999; font-weight: 400; font-size: 12px;">(${s.roundsCounted} rd${s.roundsCounted === 1 ? '' : 's'})</span>` : ''}`
+          : '-'}</td>
         <td style="${td}">${s.totalPoints || '-'}</td>
         <td style="${td} color: #e64a19;">${s.birdies}</td>
         <td style="${td}">${formatToPar(s.toPar)}</td>
@@ -176,7 +76,7 @@ class EmailService {
         <td style="${tdLeft} font-weight: 600;">${escapeHtml(s.username)}</td>
         ${s.rounds.map(r => `
         <td style="${td}">${r
-          ? `<strong>${r.points}</strong> pts<br><span style="color: #999999; font-size: 12px;">${r.gross} (${formatToPar(r.toPar)})</span>`
+          ? `<strong>${r.points}</strong> pts<br><span style="color: #999999; font-size: 12px;">${r.gross} (${formatToPar(r.toPar)})${r.complete ? '' : `<br>thru ${r.holesPlayed}`}</span>`
           : '<span style="color: #cccccc;">-</span>'}</td>`).join('')}
       </tr>`).join('');
 
@@ -230,7 +130,7 @@ class EmailService {
                 ${roundRows}
               </table>
             </div>
-            <p style="font-size: 12px; color: #999999; margin: 6px 0 0;">Stableford points, with gross score (to par) below.</p>
+            <p style="font-size: 12px; color: #999999; margin: 6px 0 0;">Stableford points, with gross score (to par) below. Top 3 Avg is the average of each player's best 3 finished rounds; unfinished rounds show how many holes were played.</p>
 
             <div style="${sectionTitle}">COURSES</div>
             ${courses.map((c, i) => `

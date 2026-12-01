@@ -24,6 +24,9 @@ const tournamentRoutes = require('./routes/tournaments');
 const app = express();
 const PORT = process.env.PORT || 3001;
 
+// Railway's proxy sits in front of the app; this makes req.ip the visitor's address (used for login rate limits)
+app.set('trust proxy', 1);
+
 app.use(cors());
 app.use(express.json());
 

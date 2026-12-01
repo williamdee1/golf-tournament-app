@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, TextInput, Modal } from 'react-native';
-import { NavigationProp } from '@react-navigation/native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, Modal } from 'react-native';
+import { AppNavigation } from '../navigation/types';
 import { API_ENDPOINTS } from '../config/api';
+import { showAlert, confirmAction } from '../utils/notify';
 
 type Props = {
-  navigation: NavigationProp<any>;
+  navigation: AppNavigation;
   user: any;
   sessionToken: string;
   onLogout: () => void;
@@ -29,6 +30,8 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
   // Starts true so the empty-account prompt doesn't flash before the first load
   const [isLoadingTournaments, setIsLoadingTournaments] = useState(true);
   const [isJoining, setIsJoining] = useState(false);
+  const [joinError, setJoinError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [linkUsername, setLinkUsername] = useState('');
   const [linkPassword, setLinkPassword] = useState('');
@@ -46,45 +49,66 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
 
   const loadTournaments = async () => {
     setIsLoadingTournaments(true);
+    setLoadError('');
     try {
       const [createdResponse, joinedResponse] = await Promise.all([
         fetch(API_ENDPOINTS.createdTournaments, { headers: { 'Authorization': `Bearer ${sessionToken}` } }),
         fetch(API_ENDPOINTS.joinedTournaments, { headers: { 'Authorization': `Bearer ${sessionToken}` } }),
       ]);
+      // The login has expired (or was signed out elsewhere), so go back to the sign-in screen
+      if (createdResponse.status === 401 || joinedResponse.status === 401) {
+        onLogout();
+        return;
+      }
       const createdData = await createdResponse.json();
       const joinedData = await joinedResponse.json();
-      if (createdData.success) setCreatedTournaments(createdData.tournaments);
-      if (joinedData.success) setJoinedTournaments(joinedData.tournaments);
+      if (createdData.success && joinedData.success) {
+        setCreatedTournaments(createdData.tournaments);
+        setJoinedTournaments(joinedData.tournaments);
+      } else {
+        setLoadError(createdData.error || joinedData.error || 'Could not load your tournaments.');
+      }
     } catch (error) {
       console.error('Error loading tournaments:', error);
+      setLoadError('Could not reach the server. Check your connection and try again.');
     } finally {
       setIsLoadingTournaments(false);
     }
   };
 
+  const closeJoinModal = () => {
+    setShowJoinModal(false);
+    setTournamentId('');
+    setJoinError('');
+  };
+
   const joinTournament = async () => {
-    if (!tournamentId.trim()) {
-      Alert.alert('Error', 'Please enter a tournament ID');
-      return;
-    }
+    // Codes are upper case; accept them typed any way, with stray spaces
+    const code = tournamentId.replace(/\s+/g, '').toUpperCase();
+    if (!code) return;
     setIsJoining(true);
+    setJoinError('');
     try {
-      const response = await fetch(API_ENDPOINTS.joinTournament(tournamentId.trim()), {
+      const response = await fetch(API_ENDPOINTS.joinTournament(code), {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
       });
       const data = await response.json();
       if (data.success) {
-        Alert.alert('Success', data.message);
-        setTournamentId('');
-        setShowJoinModal(false);
-        loadTournaments();
+        closeJoinModal();
+        openTournament({ id: data.tournament.id, name: data.tournament.name } as Tournament);
+      } else if (response.status === 409) {
+        // Already in it: just open it
+        closeJoinModal();
+        openTournament({ id: code, name: '' } as Tournament);
+      } else if (response.status === 404) {
+        setJoinError(`No tournament has the code ${code}. Check it and try again.`);
       } else {
-        Alert.alert('Error', data.error);
+        setJoinError(data.error || 'Could not join the tournament. Please try again.');
       }
     } catch (error) {
       console.error('Join tournament error:', error);
-      Alert.alert('Error', 'Failed to join tournament. Please try again.');
+      setJoinError('No connection. Please try again.');
     } finally {
       setIsJoining(false);
     }
@@ -140,9 +164,8 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
     });
   };
 
-  const deleteTournament = async (tournament: Tournament) => {
-    const confirmed = window.confirm(`Are you sure you want to delete "${tournament.name}"? This action cannot be undone.`);
-    if (confirmed) {
+  const deleteTournament = (tournament: Tournament) => {
+    confirmAction(`Delete "${tournament.name}" and all its scores? This can't be undone.`, async () => {
       try {
         const response = await fetch(API_ENDPOINTS.deleteTournament(tournament.id), {
           method: 'DELETE',
@@ -152,12 +175,12 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
         if (data.success) {
           loadTournaments();
         } else {
-          window.alert(`Error: ${data.error || 'Failed to delete tournament'}`);
+          showAlert('Could not delete the tournament', data.error || 'Please try again.');
         }
       } catch (error) {
-        window.alert('Error: Failed to delete tournament. Please try again.');
+        showAlert('Could not delete the tournament', 'Failed to connect to server. Please try again.');
       }
-    }
+    }, 'Delete');
   };
 
   const TournamentCard = ({ tournament, showDelete }: { tournament: Tournament; showDelete?: boolean }) => (
@@ -225,8 +248,17 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
         </TouchableOpacity>
       </View>
 
+      {!!loadError && (
+        <View style={styles.loadErrorBox}>
+          <Text style={styles.loadErrorText}>{loadError}</Text>
+          <TouchableOpacity style={styles.loadErrorButton} onPress={loadTournaments} activeOpacity={0.8}>
+            <Text style={styles.loadErrorButtonText}>Try again</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Shown on an empty account, e.g. a new Google/Apple login made instead of linking an old account */}
-      {!isLoadingTournaments && createdTournaments.length === 0 && joinedTournaments.length === 0 && (
+      {!isLoadingTournaments && !loadError && createdTournaments.length === 0 && joinedTournaments.length === 0 && (
         <TouchableOpacity style={styles.linkPrompt} onPress={() => setShowLinkModal(true)} activeOpacity={0.8}>
           <Text style={styles.linkPromptTitle}>Played before with a username and password?</Text>
           <Text style={styles.linkPromptAction}>Link your old account →</Text>
@@ -244,7 +276,7 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
           <View style={styles.emptyState}>
             <Text style={styles.emptyStateText}>Loading...</Text>
           </View>
-        ) : createdTournaments.length === 0 ? (
+        ) : loadError ? null : createdTournaments.length === 0 ? (
           <View style={styles.emptyState}>
             <Text style={styles.emptyStateText}>No tournaments yet</Text>
             <Text style={styles.emptyStateSubtext}>Create one to get started</Text>
@@ -266,22 +298,25 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
       )}
 
       {/* Join Modal */}
-      <Modal visible={showJoinModal} animationType="slide" transparent onRequestClose={() => setShowJoinModal(false)}>
+      <Modal visible={showJoinModal} animationType="slide" transparent onRequestClose={closeJoinModal}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Join Tournament</Text>
-            <Text style={styles.modalSubtitle}>Enter the 6-character tournament ID</Text>
+            <Text style={styles.modalSubtitle}>Enter the 6-character code the organiser shared</Text>
             <TextInput
               style={styles.modalInput}
               placeholder="e.g. ABC123"
-              placeholderTextColor="#aaa"
+              placeholderTextColor="#888"
               value={tournamentId}
-              onChangeText={setTournamentId}
+              onChangeText={text => { setTournamentId(text.toUpperCase()); setJoinError(''); }}
+              onSubmitEditing={joinTournament}
               autoCapitalize="characters"
-              maxLength={6}
+              autoCorrect={false}
+              maxLength={8}
             />
+            {!!joinError && <Text style={styles.linkError}>{joinError}</Text>}
             <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelButton} onPress={() => { setShowJoinModal(false); setTournamentId(''); }}>
+              <TouchableOpacity style={styles.modalCancelButton} onPress={closeJoinModal}>
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -410,7 +445,7 @@ const styles = StyleSheet.create({
   },
   welcomeText: {
     fontSize: 13,
-    color: 'rgba(255,255,255,0.5)',
+    color: 'rgba(255,255,255,0.8)',
     marginTop: 3,
     fontWeight: '400',
     letterSpacing: 0.2,
@@ -585,8 +620,8 @@ const styles = StyleSheet.create({
     letterSpacing: 2,
   },
   sectionCount: {
-    fontSize: 11,
-    color: '#aaa',
+    fontSize: 12,
+    color: '#666',
     fontWeight: '500',
   },
 
@@ -634,9 +669,9 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   statusText: {
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '700',
-    color: '#2d9e5f',
+    color: '#1f7a47',
     letterSpacing: 1,
   },
   cardChips: {
@@ -656,12 +691,13 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   cardMeta: {
-    fontSize: 10,
-    color: '#bbb',
+    fontSize: 12,
+    color: '#666',
     fontWeight: '400',
     letterSpacing: 0.2,
   },
   deleteButton: {
+    minWidth: 48,
     paddingHorizontal: 14,
     paddingVertical: 10,
     alignSelf: 'stretch',
@@ -669,8 +705,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   deleteButtonText: {
-    fontSize: 13,
-    color: '#ccc',
+    fontSize: 16,
+    color: '#888',
   },
 
   // Empty state
@@ -685,12 +721,39 @@ const styles = StyleSheet.create({
   emptyStateText: {
     fontSize: 15,
     fontWeight: '400',
-    color: '#888',
+    color: '#555',
     marginBottom: 4,
   },
   emptyStateSubtext: {
-    fontSize: 12,
-    color: '#bbb',
+    fontSize: 13,
+    color: '#666',
+  },
+  loadErrorBox: {
+    marginHorizontal: 20,
+    marginTop: 16,
+    padding: 16,
+    borderRadius: 6,
+    backgroundColor: '#fdecea',
+    borderWidth: 1,
+    borderColor: '#f5c2bd',
+  },
+  loadErrorText: {
+    color: '#8a1c12',
+    fontSize: 14,
+    marginBottom: 10,
+  },
+  loadErrorButton: {
+    alignSelf: 'flex-start',
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    borderRadius: 4,
+    backgroundColor: '#c62828',
+  },
+  loadErrorButtonText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: '600',
   },
 
   // Modal
@@ -718,7 +781,7 @@ const styles = StyleSheet.create({
   },
   modalSubtitle: {
     fontSize: 13,
-    color: '#aaa',
+    color: '#666',
     marginBottom: 20,
     textAlign: 'center',
   },
@@ -750,7 +813,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   modalCancelText: {
-    color: '#999',
+    color: '#555',
     fontSize: 14,
     fontWeight: '500',
   },

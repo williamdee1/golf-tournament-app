@@ -93,6 +93,7 @@ Needs a paid Apple Developer Program membership ($99/year). Apple sign-in does *
 **Score saving** (on your phone)
 - [ ] Open a group scorecard, switch on airplane mode, and enter a score: a "not saved yet" banner appears and the score stays on screen
 - [ ] Switch airplane mode off: the banner disappears within a few seconds and the score shows on the leaderboard
+- [ ] With a second phone on the same group scorecard, enter a score on one: it shows on the other within 30 seconds
 
 **Security clean-up**
 - [ ] Ask Claude to check whether the demo accounts `TestPlayer1` / `TestPlayer2` (password `password123`) exist in production, and remove them if they do. The live site no longer has a password sign-in to try it with
@@ -119,4 +120,4 @@ Needs a paid Apple Developer Program membership ($99/year). Apple sign-in does *
 
 - [ ] Google/Apple sign-in in the native iOS/Android apps (needs native SDKs and a dev build; Apple requires Apple sign-in on iOS if Google is offered)
 - [ ] Turn off username/password sign-up and sign-in on the server too. The web app no longer offers them, but the API still accepts them, and the native apps still use them until native Google/Apple sign-in exists
-- [ ] Hash stored passwords (currently plain text)
+- [x] Hash stored passwords (done: the server hashes any plain-text passwords when it starts)

@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, TextInput, Modal } from 'react-native';
-import { NavigationProp, RouteProp } from '@react-navigation/native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, Modal } from 'react-native';
+import { AppNavigation, AppRoute } from '../navigation/types';
 import { API_ENDPOINTS } from '../config/api';
+import { showAlert, confirmAction } from '../utils/notify';
+import { playerStandings, formatAverage, TOP_ROUNDS } from '../utils/scoring';
 
 type Props = {
-  navigation: NavigationProp<any>;
-  route: RouteProp<any>;
+  navigation: AppNavigation;
+  route: AppRoute;
   user?: any;
   sessionToken?: string;
 };
@@ -20,7 +22,7 @@ type Course = {
   url: string;
 };
 
-function ActiveScorecardsSection({ activeScorecards, courses, tournament, tournamentId, tournamentName, navigation, onDelete }: any) {
+function ActiveScorecardsSection({ activeScorecards, courses, tournament, tournamentId, tournamentName, navigation, onDelete, canDelete }: any) {
   const [expanded, setExpanded] = useState(true);
   return (
     <View style={activeStyles.section}>
@@ -54,15 +56,16 @@ function ActiveScorecardsSection({ activeScorecards, courses, tournament, tourna
               </View>
               <Text style={activeStyles.chevron}>›</Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={activeStyles.deleteButton}
-              onPress={() => {
-                if (window.confirm('Delete this scorecard?')) onDelete(sc.id);
-              }}
-              activeOpacity={0.7}
-            >
-              <Text style={activeStyles.deleteButtonText}>✕</Text>
-            </TouchableOpacity>
+            {canDelete(sc) && (
+              <TouchableOpacity
+                style={activeStyles.deleteButton}
+                onPress={() => onDelete(sc.id)}
+                activeOpacity={0.7}
+                accessibilityLabel="Delete scorecard"
+              >
+                <Text style={activeStyles.deleteButtonText}>✕</Text>
+              </TouchableOpacity>
+            )}
           </View>
         );
       })}
@@ -128,15 +131,16 @@ const activeStyles = StyleSheet.create({
     marginBottom: 3,
   },
   meta: {
-    fontSize: 11,
-    color: '#bbb',
+    fontSize: 12,
+    color: '#666',
   },
   chevron: {
     fontSize: 20,
-    color: '#ccc',
+    color: '#888',
     paddingRight: 12,
   },
   deleteButton: {
+    minWidth: 48,
     paddingHorizontal: 14,
     justifyContent: 'center',
     alignItems: 'center',
@@ -144,20 +148,26 @@ const activeStyles = StyleSheet.create({
     borderLeftColor: 'rgba(0,0,0,0.06)',
   },
   deleteButtonText: {
-    fontSize: 14,
-    color: '#ccc',
+    fontSize: 16,
+    color: '#888',
   },
 });
 
 export default function TournamentDetail({ navigation, route, user, sessionToken }: Props) {
-  const { tournamentName: initialTournamentName, tournamentId, isExisting } = route.params;
+  // justCreated: arriving straight from New Tournament, so prompt for courses and sharing
+  const { tournamentName: initialTournamentName, tournamentId, justCreated } = route.params;
   const [courses, setCourses] = useState<Course[]>([]);
   const [showAddCourseModal, setShowAddCourseModal] = useState(false);
   const [courseUrl, setCourseUrl] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [tournament, setTournament] = useState<any>(null);
-  const [isSaving, setIsSaving] = useState(false);
   const [isLoadingTournament, setIsLoadingTournament] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [addCourseMode, setAddCourseMode] = useState<'url' | 'manual'>('url');
+  const [manualCourseName, setManualCourseName] = useState('');
+  const [manualHoleCount, setManualHoleCount] = useState<9 | 18>(18);
+  const [addCourseError, setAddCourseError] = useState('');
+  const [shareMessage, setShareMessage] = useState('');
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
   const [editHoles, setEditHoles] = useState<any[]>([]);
   const [showScorecardModal, setShowScorecardModal] = useState(false);
@@ -194,11 +204,11 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
 
   // Load existing tournament data when component mounts
   useEffect(() => {
-    if (isExisting && tournamentId && user && sessionToken) {
+    if (tournamentId && user && sessionToken) {
       loadTournamentData();
       loadSeries();
     }
-  }, [isExisting, tournamentId, user, sessionToken]);
+  }, [tournamentId, user, sessionToken]);
 
   // Seasons of this tournament, and the players and courses from its other seasons that can be re-added
   const loadSeries = async () => {
@@ -227,24 +237,46 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
       if (data.success) {
         setTournament(data.tournament);
         setCourses(data.tournament.courses || []);
+        setLoadError('');
+        // Nothing to collapse yet, so show the prompt to add a course
+        if ((data.tournament.courses || []).length === 0) setCoursesExpanded(true);
       } else {
-        Alert.alert('Error', data.error || 'Failed to load tournament data');
+        setLoadError(data.error || 'Failed to load tournament data');
       }
     } catch (error) {
       console.error('Error loading tournament:', error);
-      Alert.alert('Error', 'Failed to connect to server. Please try again.');
+      setLoadError('Could not reach the server. Check your connection and try again.');
     } finally {
       setIsLoadingTournament(false);
     }
   };
 
-  const addCourse = async () => {
-    if (!courseUrl.trim()) {
-      Alert.alert('Error', 'Please enter a scorecard URL');
-      return;
+  // Saves a course to the tournament and returns the saved copy (which has the server's id), or null
+  const saveNewCourse = async (course: any): Promise<Course | null> => {
+    const response = await fetch(API_ENDPOINTS.addCourse(tournament.id), {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${sessionToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ course }),
+    });
+    const data = await response.json();
+    if (!data.success) {
+      setAddCourseError(data.error || 'Failed to save course to tournament');
+      return null;
     }
+    setTournament(data.tournament);
+    setCourses(data.tournament.courses);
+    setCoursesExpanded(true);
+    return data.tournament.courses[data.tournament.courses.length - 1];
+  };
+
+  const addCourse = async () => {
+    if (!courseUrl.trim() || !tournament) return;
 
     setIsLoading(true);
+    setAddCourseError('');
     try {
       // Scrape the course data from the URL
       const scrapeResponse = await fetch(API_ENDPOINTS.golfScrape, {
@@ -259,112 +291,84 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
       const scrapeData = await scrapeResponse.json();
 
       if (scrapeData.success) {
-        const newCourse: Course = {
-          id: Date.now().toString(),
+        const saved = await saveNewCourse({
           name: scrapeData.course.name,
           location: scrapeData.course.location,
-          totalPar: scrapeData.course.totalPar,
           holes: scrapeData.course.holes,
           tees: scrapeData.course.tees,
           url: courseUrl.trim()
-        };
-
-        // If this is an existing tournament, save the course to the backend immediately
-        if (isExisting && tournament && user && sessionToken) {
-          try {
-            const addResponse = await fetch(API_ENDPOINTS.addCourse(tournament.id), {
-              method: 'POST',
-              headers: {
-                'Authorization': `Bearer ${sessionToken}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ course: newCourse }),
-            });
-
-            const addData = await addResponse.json();
-
-            if (addData.success) {
-              setTournament(addData.tournament);
-              setCourses(addData.tournament.courses);
-              Alert.alert('Success', `${scrapeData.course.name} added to tournament and saved!`);
-            } else {
-              Alert.alert('Error', addData.error || 'Failed to save course to tournament');
-              return;
-            }
-          } catch (saveError) {
-            console.error('Error saving course to tournament:', saveError);
-            Alert.alert('Error', 'Failed to save course to tournament. Please try again.');
-            return;
-          }
-        } else {
-          // For new tournaments, just add to local state
-          setCourses(prevCourses => [...prevCourses, newCourse]);
-          Alert.alert('Success', `${scrapeData.course.name} added to tournament!`);
-        }
-
-        setCourseUrl('');
-        setShowAddCourseModal(false);
+        });
+        if (saved) closeAddCourseModal();
       } else {
         const msg = scrapeData.message || scrapeData.error || '';
-        if (msg.startsWith('BOT_PROTECTION:')) {
-          Alert.alert(
-            'Course Protected',
-            'This site requires human verification and cannot be scraped automatically.\n\nAdd the course with placeholder data first, then use the Edit button to enter the scorecard manually.',
-          );
-        } else {
-          Alert.alert('Error', 'Failed to scrape course data from the provided URL. ' + msg);
-        }
+        setAddCourseError(msg.startsWith('BOT_PROTECTION:')
+          ? "That site blocks automatic reading, so its scorecard can't be fetched. Try the course's page on another site, or enter the scorecard yourself."
+          : `Couldn't read a scorecard from that page. ${msg}`.trim());
       }
     } catch (error) {
       console.error('Error adding course:', error);
-      Alert.alert('Error', 'Failed to connect to server. Please try again.');
+      setAddCourseError('Failed to connect to server. Please try again.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const removeCourse = (courseId: string) => {
-    // Use window.confirm for web compatibility
-    const confirmed = window.confirm('Are you sure you want to remove this course from the tournament?');
-    if (confirmed) {
-      (async () => {
-            // If this is an existing tournament, remove from backend
-            if (isExisting && tournament && user && sessionToken) {
-              try {
-                const response = await fetch(API_ENDPOINTS.removeCourse(tournament.id, courseId), {
-                  method: 'DELETE',
-                  headers: {
-                    'Authorization': `Bearer ${sessionToken}`,
-                  },
-                });
+  // For courses no site has a readable scorecard for: start with par 4s, then fill in pars and SIs
+  const addManualCourse = async () => {
+    const name = manualCourseName.trim();
+    if (!name || !tournament) return;
 
-                const data = await response.json();
-
-                if (data.success) {
-                  setTournament(data.tournament);
-                  setCourses(data.tournament.courses);
-                  Alert.alert('Success', 'Course removed from tournament');
-                } else {
-                  Alert.alert('Error', data.error || 'Failed to remove course from tournament');
-                }
-              } catch (error) {
-                console.error('Error removing course:', error);
-                Alert.alert('Error', 'Failed to remove course. Please try again.');
-              }
-            } else {
-              // For new tournaments, just remove from local state
-              const filteredCourses = courses.filter(course => course.id !== courseId);
-              setCourses(filteredCourses);
-            }
-      })();
+    setIsLoading(true);
+    setAddCourseError('');
+    try {
+      const holes = Array.from({ length: manualHoleCount }, (_, i) => ({ number: i + 1, par: 4, handicap: null }));
+      const saved = await saveNewCourse({ name, location: '', holes, tees: [], url: '' });
+      if (saved) {
+        closeAddCourseModal();
+        openEditModal(saved);
+      }
+    } catch (error) {
+      setAddCourseError('Failed to connect to server. Please try again.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
+  const closeAddCourseModal = () => {
+    setShowAddCourseModal(false);
+    setCourseUrl('');
+    setManualCourseName('');
+    setAddCourseMode('url');
+    setAddCourseError('');
+  };
+
+  const removeCourse = (courseId: string) => {
+    confirmAction('Remove this course from the tournament?', async () => {
+      try {
+        const response = await fetch(API_ENDPOINTS.removeCourse(tournament.id, courseId), {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${sessionToken}`,
+          },
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+          setTournament(data.tournament);
+          setCourses(data.tournament.courses);
+        } else {
+          showAlert('Could not remove the course', data.error || 'Please try again.');
+        }
+      } catch (error) {
+        console.error('Error removing course:', error);
+        showAlert('Could not remove the course', 'Failed to connect to server. Please try again.');
+      }
+    }, 'Remove');
+  };
+
   const setTeeSelection = async (courseId: string, teeIndex: number) => {
-    if (!tournament || !user || !sessionToken) {
-      Alert.alert('Error', 'You must be the tournament creator to set tee selections');
-      return;
-    }
+    if (!tournament) return;
 
     try {
       const response = await fetch(API_ENDPOINTS.setTee(tournament.id, courseId), {
@@ -380,17 +384,17 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
 
       if (data.success) {
         setTournament(data.tournament);
-        Alert.alert('Success', data.message);
       } else {
-        Alert.alert('Error', data.error || 'Failed to set tee selection');
+        showAlert('Could not change the tee', data.error || 'Please try again.');
       }
     } catch (error) {
       console.error('Set tee selection error:', error);
-      Alert.alert('Error', 'Failed to set tee selection. Please try again.');
+      showAlert('Could not change the tee', 'Failed to connect to server. Please try again.');
     }
   };
 
   const moveCourse = async (courseId: string, direction: 'up' | 'down') => {
+    if (!tournament) return;
     const currentIndex = courses.findIndex(c => c.id === courseId);
     if (currentIndex === -1) return;
 
@@ -404,31 +408,29 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
 
     setCourses(newCourses);
 
-    // If this is an existing tournament, update the course order on the backend
-    if (isExisting && tournament && user && sessionToken) {
-      try {
-        const response = await fetch(API_ENDPOINTS.reorderCourses(tournament.id), {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${sessionToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ courseOrder: newCourses.map(course => course.id) }),
-        });
+    try {
+      const response = await fetch(API_ENDPOINTS.reorderCourses(tournament.id), {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${sessionToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ courseOrder: newCourses.map(course => course.id) }),
+      });
 
-        const result = await response.json();
+      const result = await response.json();
 
-        if (result.success) {
-          setTournament(result.tournament);
-        } else {
-          loadTournamentData();
-          window.alert('Failed to save course order. Reverting changes.');
-        }
-      } catch (error) {
-        console.error('Error updating course order:', error);
+      if (result.success) {
+        setTournament(result.tournament);
+        setCourses(result.tournament.courses);
+      } else {
         loadTournamentData();
-        window.alert('Failed to save course order. Reverting changes.');
+        showAlert('Could not save the course order', 'Reverting changes.');
       }
+    } catch (error) {
+      console.error('Error updating course order:', error);
+      loadTournamentData();
+      showAlert('Could not save the course order', 'Reverting changes.');
     }
   };
 
@@ -440,80 +442,27 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
   const saveEditedCourse = async () => {
     if (!editingCourse) return;
 
-    const updatedCourse = { ...editingCourse, holes: editHoles, totalPar: editHoles.reduce((s, h) => s + (parseInt(h.par) || 0), 0) };
-
-    if (isExisting && tournament && user && sessionToken) {
-      try {
-        const response = await fetch(API_ENDPOINTS.updateCourse(tournament.id, editingCourse.id), {
-          method: 'PUT',
-          headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ holes: editHoles }),
-        });
-        const data = await response.json();
-        if (data.success) {
-          setTournament(data.tournament);
-          setCourses(data.tournament.courses);
-        } else {
-          Alert.alert('Error', data.error || 'Failed to save course changes');
-          return;
-        }
-      } catch (error) {
-        Alert.alert('Error', 'Failed to connect to server.');
+    try {
+      const response = await fetch(API_ENDPOINTS.updateCourse(tournament.id, editingCourse.id), {
+        method: 'PUT',
+        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ holes: editHoles }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        setTournament(data.tournament);
+        setCourses(data.tournament.courses);
+      } else {
+        showAlert('Could not save the course', data.error || 'Please try again.');
         return;
       }
-    } else {
-      setCourses(prev => prev.map(c => c.id === editingCourse.id ? updatedCourse : c));
+    } catch (error) {
+      showAlert('Could not save the course', 'Failed to connect to server.');
+      return;
     }
 
     setEditingCourse(null);
     setEditHoles([]);
-  };
-
-  const startTournament = async () => {
-    if (!user || !sessionToken) {
-      Alert.alert('Error', 'You must be logged in to create tournaments');
-      return;
-    }
-
-    setIsSaving(true);
-    try {
-      const response = await fetch(API_ENDPOINTS.tournaments, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${sessionToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: tournamentName,
-          courses: courses
-        }),
-      });
-
-      const data = await response.json();
-
-      if (data.success) {
-        setTournament(data.tournament);
-        // The server assigns course ids, so switch to its copy of the courses
-        setCourses(data.tournament.courses || []);
-        Alert.alert(
-          'Tournament Created!',
-          `Tournament "${tournamentName}" has been created successfully!\n\nTournament ID: ${data.tournament.id}\n\nShare this ID with other players so they can join your tournament.`,
-          [
-            {
-              text: 'OK',
-              onPress: () => navigation.navigate('Home')
-            }
-          ]
-        );
-      } else {
-        Alert.alert('Error', data.error || 'Failed to create tournament');
-      }
-    } catch (error) {
-      console.error('Create tournament error:', error);
-      Alert.alert('Error', 'Failed to connect to server. Please try again.');
-    } finally {
-      setIsSaving(false);
-    }
   };
 
   const resetScorecardModal = () => {
@@ -559,24 +508,49 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           selectedTeeIndex
         });
       } else {
-        Alert.alert('Error', data.error || 'Failed to create scorecard');
+        showAlert('Could not create the scorecard', data.error || 'Please try again.');
       }
     } catch (error) {
-      Alert.alert('Error', 'Failed to create scorecard');
+      showAlert('Could not create the scorecard', 'Failed to connect to server. Please try again.');
     }
   };
 
-  const deleteScorecardGroup = async (scorecardId: string) => {
+  // The scorecard's creator and the tournament creator can delete it
+  const canDeleteScorecard = (sc: any) => sc.createdBy === user?.id || tournament?.createdBy === user?.id;
+
+  const deleteScorecardGroup = (scorecardId: string) => {
     const tid = tournament?.id || tournamentId;
+    confirmAction('Delete this scorecard?', async () => {
+      try {
+        const response = await fetch(API_ENDPOINTS.deleteScorecard(tid, scorecardId), {
+          method: 'DELETE',
+          headers: { 'Authorization': `Bearer ${sessionToken}` }
+        });
+        const data = await response.json();
+        if (data.success) setTournament(data.tournament);
+        else showAlert('Could not delete the scorecard', data.error || 'Please try again.');
+      } catch (error) {
+        showAlert('Could not delete the scorecard', 'Failed to connect to server. Please try again.');
+      }
+    }, 'Delete');
+  };
+
+  // Shares a link that opens the tournament (after sign-in), using the phone's share sheet where there is one
+  const shareTournament = async () => {
+    const id = tournament?.id || tournamentId;
+    const link = typeof window !== 'undefined' && window.location ? `${window.location.origin}/?tournament=${id}` : '';
+    const text = `Join ${tournamentName} on Caddie. Tournament code: ${id}`;
+    const nav: any = typeof navigator !== 'undefined' ? navigator : null;
     try {
-      const response = await fetch(API_ENDPOINTS.deleteScorecard(tid, scorecardId), {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${sessionToken}` }
-      });
-      const data = await response.json();
-      if (data.success) setTournament(data.tournament);
-    } catch (error) {
-      Alert.alert('Error', 'Failed to delete scorecard');
+      if (nav?.share) {
+        await nav.share({ title: tournamentName, text, url: link || undefined });
+        return;
+      }
+      await nav.clipboard.writeText(link ? `${text}\n${link}` : text);
+      setShareMessage('Invite link copied. Paste it into your group chat.');
+    } catch (error: any) {
+      if (error?.name === 'AbortError') return; // share sheet closed
+      setShareMessage(`Share this code: ${id}${link ? `  or this link: ${link}` : ''}`);
     }
   };
 
@@ -678,6 +652,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
 
   const openAddCourseModal = () => {
     setCopyCourseError('');
+    setAddCourseError('');
     setShowAddCourseModal(true);
     // Refresh, since courses may have been added or removed since the list was loaded
     if (tournament) loadSeries();
@@ -723,20 +698,16 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           <Text style={styles.backButtonText}>← Back</Text>
         </TouchableOpacity>
         <Text style={styles.title}>{tournamentName}</Text>
-        {(tournament?.id || isExisting) ? (
-          <View style={styles.headerBadges}>
-            <View style={styles.idBadge}>
-              <Text style={styles.idBadgeText}>ID: {tournament?.id || tournamentId}</Text>
-            </View>
-            {isCompleted && (
-              <View style={[styles.idBadge, styles.completedBadge]}>
-                <Text style={[styles.idBadgeText, styles.completedBadgeText]}>COMPLETED</Text>
-              </View>
-            )}
+        <View style={styles.headerBadges}>
+          <View style={styles.idBadge}>
+            <Text style={styles.idBadgeText}>ID: {tournament?.id || tournamentId}</Text>
           </View>
-        ) : (
-          <Text style={styles.headerSubtitle}>Add courses and start your tournament</Text>
-        )}
+          {isCompleted && (
+            <View style={[styles.idBadge, styles.completedBadge]}>
+              <Text style={[styles.idBadgeText, styles.completedBadgeText]}>COMPLETED</Text>
+            </View>
+          )}
+        </View>
         {series && series.seasons.length > 1 && (
           <View style={styles.seasonRow}>
             {series.seasons.map((season: any) => {
@@ -761,6 +732,29 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
         )}
       </View>
 
+      {!!loadError && (
+        <View style={styles.loadErrorBox}>
+          <Text style={styles.loadErrorText}>{loadError}</Text>
+          <TouchableOpacity style={styles.loadErrorButton} onPress={loadTournamentData} activeOpacity={0.8}>
+            <Text style={styles.loadErrorButtonText}>{isLoadingTournament ? 'Loading...' : 'Try again'}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Straight after creating: the two things to do next */}
+      {justCreated && tournament && (tournament.players || []).length <= 1 && (
+        <View style={styles.welcomeBox}>
+          <Text style={styles.welcomeTitle}>Tournament created</Text>
+          <Text style={styles.welcomeText}>
+            Add the courses you'll play, then invite your group. They join with the code {tournament.id} or the invite link.
+          </Text>
+          <TouchableOpacity style={styles.welcomeButton} onPress={shareTournament} activeOpacity={0.85}>
+            <Text style={styles.welcomeButtonText}>Invite players</Text>
+          </TouchableOpacity>
+          {!!shareMessage && <Text style={styles.shareMessage}>{shareMessage}</Text>}
+        </View>
+      )}
+
       {/* Active Scorecards Section */}
       {tournament && (tournament.scorecards || []).filter((sc: any) => !sc.submitted).length > 0 && (() => {
         const activeScorecards = (tournament.scorecards || []).filter((sc: any) => !sc.submitted);
@@ -774,6 +768,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
               tournamentName={tournamentName}
               navigation={navigation}
               onDelete={deleteScorecardGroup}
+              canDelete={canDeleteScorecard}
             />
             <View style={styles.sectionDivider} />
           </>
@@ -791,12 +786,14 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
             <Text style={styles.sectionTitle}>COURSES ({courses.length})</Text>
             <Text style={styles.toggleArrow}>{coursesExpanded ? '▲' : '▼'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.addButton}
-            onPress={openAddCourseModal}
-          >
-            <Text style={styles.addButtonText}>+ Add</Text>
-          </TouchableOpacity>
+          {!!tournament && courses.length > 0 && (
+            <TouchableOpacity
+              style={styles.addButton}
+              onPress={openAddCourseModal}
+            >
+              <Text style={styles.addButtonText}>+ Add</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {coursesExpanded && (isLoadingTournament ? (
@@ -807,7 +804,12 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           <View style={styles.emptyState}>
             <Text style={styles.emptyIcon}>⛳</Text>
             <Text style={styles.emptyText}>No courses added yet</Text>
-            <Text style={styles.emptySubtext}>Tap Add to include your first course</Text>
+            <Text style={styles.emptySubtext}>Add each course you'll play in this tournament</Text>
+            {!!tournament && (
+              <TouchableOpacity style={[styles.primaryButton, styles.emptyAddButton]} onPress={openAddCourseModal} activeOpacity={0.85}>
+                <Text style={styles.primaryButtonText}>+ Add your first course</Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : (
           courses.map((course, courseIndex) => {
@@ -820,7 +822,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                 <View style={styles.courseCardContent}>
 
                   {/* Course Order Controls */}
-                  {courses.length > 1 && (
+                  {isCreator && courses.length > 1 && (
                     <View style={styles.orderControls}>
                       <TouchableOpacity
                         style={[styles.orderButton, courseIndex === 0 && styles.disabledOrderButton]}
@@ -843,7 +845,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
 
                   {/* Course Info (tappable) */}
                   <TouchableOpacity
-                    style={styles.courseInfo}
+                    style={[styles.courseInfo, !(isCreator && courses.length > 1) && { paddingLeft: 0 }]}
                     onPress={() => navigation.navigate('CourseScorecard', {
                       course: course,
                       tournamentId: tournament?.id || tournamentId,
@@ -951,20 +953,23 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                               </View>
                             )}
                           </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.scorecardDeleteBtn}
-                            onPress={() => deleteScorecardGroup(sc.id)}
-                            activeOpacity={0.7}
-                          >
-                            <Text style={styles.scorecardDeleteText}>✕</Text>
-                          </TouchableOpacity>
+                          {canDeleteScorecard(sc) && (
+                            <TouchableOpacity
+                              style={styles.scorecardDeleteBtn}
+                              onPress={() => deleteScorecardGroup(sc.id)}
+                              activeOpacity={0.7}
+                              accessibilityLabel="Delete scorecard"
+                            >
+                              <Text style={styles.scorecardDeleteText}>✕</Text>
+                            </TouchableOpacity>
+                          )}
                         </View>
                       );
                     })
                   }
 
-                  {/* Create Scorecard Button */}
-                  {tournament && (
+                  {/* Create Scorecard Button: the main thing to do with a course */}
+                  {tournament && !isCompleted && (
                     <TouchableOpacity
                       style={styles.createScorecardButton}
                       onPress={() => {
@@ -974,7 +979,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                       }}
                       activeOpacity={0.7}
                     >
-                      <Text style={styles.createScorecardText}>+ Create Scorecard</Text>
+                      <Text style={styles.createScorecardText}>Start a Scorecard</Text>
                     </TouchableOpacity>
                   )}
 
@@ -988,7 +993,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
       <View style={styles.sectionDivider} />
 
       {/* Player Leaderboard Section */}
-      {(tournament || isExisting) && courses.length > 0 && (
+      {tournament && courses.length > 0 && (
         <View style={styles.section}>
           <TouchableOpacity
             style={styles.leaderboardBanner}
@@ -1009,96 +1014,40 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
             <View style={[styles.simpleLeaderRow, styles.simpleLeaderHeaderRow]}>
               <Text style={[styles.simpleLeaderHeaderText, { flex: 1 }]}>#</Text>
               <Text style={[styles.simpleLeaderHeaderText, { flex: 3 }]}>Player</Text>
-              <Text style={[styles.simpleLeaderHeaderText, { flex: 2, textAlign: 'center' }]}>Top 3 Avg</Text>
+              <Text style={[styles.simpleLeaderHeaderText, { flex: 2, textAlign: 'center' }]}>Top {TOP_ROUNDS} Avg</Text>
               <Text style={[styles.simpleLeaderHeaderText, { flex: 1, textAlign: 'center' }]}>Birdies</Text>
             </View>
 
-            {tournament?.players && tournament.players.length > 0 ? (() => {
-              const calculateStablefordPoints = (score: number, holePar: number, holeHandicap: number, courseHandicapValue: number): number => {
-                if (!score || courseHandicapValue === undefined) return 0;
-                const strokesReceived = Math.floor(courseHandicapValue / 18) + (holeHandicap <= (courseHandicapValue % 18) ? 1 : 0);
-                const adjustedPar = holePar + strokesReceived;
-                const difference = score - adjustedPar;
-                if (difference <= -4) return 6;
-                if (difference === -3) return 5;
-                if (difference === -2) return 4;
-                if (difference === -1) return 3;
-                if (difference === 0) return 2;
-                if (difference === 1) return 1;
-                return 0;
-              };
-
-              const playerData = tournament.players.map((player: any) => {
-                const coursePoints = courses.map((course: Course) => {
-                  const courseScores = tournament.scores?.[player.id]?.[course.id];
-                  const playerHandicap = tournament.handicaps?.[player.id]?.[course.id] || 0;
-                  if (!courseScores) return null;
-                  return course.holes.reduce((pts: number, hole: any, holeIndex: number) => {
-                    const holeScore = courseScores[hole.number || (holeIndex + 1)];
-                    if (typeof holeScore === 'number') {
-                      return pts + calculateStablefordPoints(holeScore, hole.par, hole.handicap, playerHandicap);
-                    }
-                    return pts;
-                  }, 0);
-                }).filter((p: number | null) => p !== null) as number[];
-
-                const top3 = [...coursePoints].sort((a: number, b: number) => b - a).slice(0, 3);
-                const top3Avg = top3.length > 0 ? top3.reduce((s: number, v: number) => s + v, 0) / top3.length : 0;
-
-                let totalBirdies = 0;
-                let hasEagle = false;
-                courses.forEach((course: Course) => {
-                  const courseScores = tournament.scores?.[player.id]?.[course.id];
-                  if (!courseScores) return;
-                  course.holes.forEach((hole: any, holeIndex: number) => {
-                    const holeScore = courseScores[hole.number || (holeIndex + 1)];
-                    if (typeof holeScore === 'number' && holeScore < hole.par) {
-                      totalBirdies += 1;
-                      if (holeScore <= hole.par - 2) hasEagle = true;
-                    }
-                  });
-                });
-
-                return { player, top3Avg, totalBirdies, hasEagle };
-              });
-
-              playerData.sort((a: any, b: any) => b.top3Avg - a.top3Avg);
-
-              return playerData.map(({ player, top3Avg, totalBirdies, hasEagle }: any, index: number) => (
+            {tournament?.players && tournament.players.length > 0 ? (
+              playerStandings(tournament, courses).map(({ player, average, roundsCounted, birdies, eagles }, index) => (
                 <View key={player.id} style={[styles.simpleLeaderRow, index % 2 === 1 && styles.simpleLeaderRowAlt]}>
-                  <Text style={[styles.simpleLeaderRank, { flex: 1 }]}>{index + 1}</Text>
-                  <Text style={[styles.simpleLeaderPlayer, { flex: 3 }]}>{player.username}</Text>
+                  <Text style={[styles.simpleLeaderRank, { flex: 1 }]}>{average !== null ? index + 1 : '—'}</Text>
+                  <Text style={[styles.simpleLeaderPlayer, { flex: 3 }]} numberOfLines={1}>{player.username}</Text>
                   <Text style={[styles.simpleLeaderPoints, { flex: 2, textAlign: 'center' }]}>
-                    {top3Avg > 0 ? top3Avg.toFixed(1) : '-'}
+                    {formatAverage(average)}
+                    {average !== null && roundsCounted < TOP_ROUNDS && (
+                      <Text style={styles.roundsCounted}>{`  ${roundsCounted}/${TOP_ROUNDS}`}</Text>
+                    )}
                   </Text>
                   <Text style={[styles.simpleLeaderBirdie, { flex: 1, textAlign: 'center' }]}>
-                    {totalBirdies}{hasEagle ? '*' : ''}
+                    {birdies}{eagles > 0 ? '*' : ''}
                   </Text>
                 </View>
-              ));
-            })() : (
+              ))
+            ) : (
               <View style={styles.emptyState}>
                 <Text style={styles.emptyText}>No players have joined yet</Text>
               </View>
             )}
           </View>
+          <Text style={styles.leaderboardNote}>
+            Average Stableford points of each player's best {TOP_ROUNDS} finished rounds ("2/{TOP_ROUNDS}" = only 2 finished so far). * = an eagle or better.
+          </Text>
         </View>
       )}
 
       {/* Action Buttons */}
       <View style={styles.actions}>
-        {!tournament && !isExisting && (
-          <TouchableOpacity
-            style={[styles.primaryButton, isSaving && styles.disabledButton]}
-            disabled={isSaving}
-            onPress={startTournament}
-          >
-            <Text style={styles.primaryButtonText}>
-              {isSaving ? 'Creating Tournament...' : '🏆  Start Tournament'}
-            </Text>
-          </TouchableOpacity>
-        )}
-
         {isCreator && isCompleted && isLatestSeason && (
           <TouchableOpacity style={styles.primaryButton} onPress={openRenewModal}>
             <Text style={styles.primaryButtonText}>↻  Renew for Next Season</Text>
@@ -1113,24 +1062,15 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           </TouchableOpacity>
         )}
 
-        {(tournament || isExisting) && (
-          <TouchableOpacity
-            style={styles.shareButton}
-            onPress={async () => {
-              const idToCopy = tournament?.id || tournamentId;
-              try {
-                await navigator.clipboard.writeText(idToCopy);
-                window.alert(`Tournament ID "${idToCopy}" copied to clipboard!`);
-              } catch (error) {
-                console.error('Failed to copy to clipboard:', error);
-                window.alert(`Tournament ID: ${idToCopy}\n\nCopy this ID manually to share.`);
-              }
-            }}
-          >
-            <Text style={styles.shareButtonText}>
-              Share ID: {tournament?.id || tournamentId}
-            </Text>
-          </TouchableOpacity>
+        {tournament && !justCreated && (
+          <>
+            <TouchableOpacity style={styles.shareButton} onPress={shareTournament}>
+              <Text style={styles.shareButtonText}>
+                Invite Players · Code {tournament.id}
+              </Text>
+            </TouchableOpacity>
+            {!!shareMessage && <Text style={[styles.shareMessage, styles.shareMessageDark]}>{shareMessage}</Text>}
+          </>
         )}
 
         {isCreator && (
@@ -1559,7 +1499,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
         visible={showAddCourseModal}
         animationType="slide"
         transparent={true}
-        onRequestClose={() => setShowAddCourseModal(false)}
+        onRequestClose={closeAddCourseModal}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
@@ -1593,36 +1533,90 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                 <Text style={styles.pastCoursesLabel}>OR A NEW COURSE</Text>
               </>
             )}
-            <Text style={styles.modalSubtitle}>Enter the course scorecard URL</Text>
+            {addCourseMode === 'url' ? (
+              <>
+                <Text style={styles.modalSubtitle}>
+                  Paste the link to the course's scorecard page (e.g. on BlueGolf, 18Birdies or the club's own site)
+                </Text>
+                <TextInput
+                  style={styles.urlInput}
+                  placeholder="https://..."
+                  placeholderTextColor="#888"
+                  value={courseUrl}
+                  onChangeText={setCourseUrl}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  onSubmitEditing={addCourse}
+                />
+                <TouchableOpacity onPress={() => { setAddCourseMode('manual'); setAddCourseError(''); }} style={styles.modeSwitch}>
+                  <Text style={styles.modeSwitchText}>No scorecard online? Enter it yourself →</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <Text style={styles.modalSubtitle}>
+                  Name the course. You'll then enter the par and stroke index (SI) for each hole.
+                </Text>
+                <TextInput
+                  style={[styles.urlInput, { minHeight: 44 }]}
+                  placeholder="Course name"
+                  placeholderTextColor="#888"
+                  value={manualCourseName}
+                  onChangeText={setManualCourseName}
+                  onSubmitEditing={addManualCourse}
+                  maxLength={120}
+                />
+                <View style={styles.holeCountRow}>
+                  {([18, 9] as const).map(count => (
+                    <TouchableOpacity
+                      key={count}
+                      style={[styles.teeSelectionButton, manualHoleCount === count && styles.teeSelectionButtonSelected]}
+                      onPress={() => setManualHoleCount(count)}
+                    >
+                      <Text style={[styles.teeSelectionButtonText, manualHoleCount === count && styles.teeSelectionButtonTextSelected]}>
+                        {count} holes
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TouchableOpacity onPress={() => { setAddCourseMode('url'); setAddCourseError(''); }} style={styles.modeSwitch}>
+                  <Text style={styles.modeSwitchText}>← Use a scorecard link instead</Text>
+                </TouchableOpacity>
+              </>
+            )}
 
-            <TextInput
-              style={styles.urlInput}
-              placeholder="e.g., https://algarvegolf.net/pinheirosaltos/scorecard.htm or https://www.golfify.io/courses/woburn-golf-club-duchess"
-              value={courseUrl}
-              onChangeText={setCourseUrl}
-              autoCapitalize="words"
-            />
+            {!!addCourseError && <Text style={[styles.endError, { marginBottom: 12 }]}>{addCourseError}</Text>}
 
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={styles.modalCancelButton}
-                onPress={() => {
-                  setShowAddCourseModal(false);
-                  setCourseUrl('');
-                }}
+                onPress={closeAddCourseModal}
               >
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={[styles.modalAddButton, (!courseUrl.trim() || isLoading) && styles.disabledButton]}
-                onPress={addCourse}
-                disabled={!courseUrl.trim() || isLoading}
-              >
-                <Text style={styles.modalAddText}>
-                  {isLoading ? 'Adding...' : 'Add Course'}
-                </Text>
-              </TouchableOpacity>
+              {addCourseMode === 'url' ? (
+                <TouchableOpacity
+                  style={[styles.modalAddButton, (!courseUrl.trim() || isLoading) && styles.disabledButton]}
+                  onPress={addCourse}
+                  disabled={!courseUrl.trim() || isLoading}
+                >
+                  <Text style={styles.modalAddText}>
+                    {isLoading ? 'Reading scorecard...' : 'Add Course'}
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.modalAddButton, (!manualCourseName.trim() || isLoading) && styles.disabledButton]}
+                  onPress={addManualCourse}
+                  disabled={!manualCourseName.trim() || isLoading}
+                >
+                  <Text style={styles.modalAddText}>
+                    {isLoading ? 'Adding...' : 'Next: Enter Holes'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
         </View>
@@ -1654,12 +1648,16 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
   },
   backButton: {
-    marginBottom: 16,
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    justifyContent: 'center',
+    marginTop: -12,
+    marginBottom: 4,
   },
   backButtonText: {
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: 13,
-    fontWeight: '400',
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 15,
+    fontWeight: '500',
   },
   title: {
     fontSize: 28,
@@ -1737,9 +1735,9 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   sectionTitle: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
-    color: '#2d9e5f',
+    color: '#1f7a47',
     letterSpacing: 2,
     marginBottom: 0,
   },
@@ -1790,7 +1788,7 @@ const styles = StyleSheet.create({
   },
   simpleLeaderRank: {
     fontSize: 13,
-    color: '#bbb',
+    color: '#666',
     fontWeight: '500',
   },
   simpleLeaderPlayer: {
@@ -1842,9 +1840,110 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   emptySubtext: {
-    fontSize: 12,
-    color: '#bbb',
+    fontSize: 13,
+    color: '#666',
     textAlign: 'center',
+  },
+  emptyAddButton: {
+    marginTop: 18,
+    marginBottom: 0,
+    alignSelf: 'stretch',
+  },
+  loadErrorBox: {
+    margin: 20,
+    marginBottom: 0,
+    padding: 16,
+    borderRadius: 6,
+    backgroundColor: '#fdecea',
+    borderWidth: 1,
+    borderColor: '#f5c2bd',
+  },
+  loadErrorText: {
+    color: '#8a1c12',
+    fontSize: 14,
+    marginBottom: 10,
+  },
+  loadErrorButton: {
+    alignSelf: 'flex-start',
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    borderRadius: 4,
+    backgroundColor: '#c62828',
+  },
+  loadErrorButtonText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  welcomeBox: {
+    margin: 20,
+    marginBottom: 0,
+    padding: 18,
+    borderRadius: 6,
+    backgroundColor: '#e8f5ec',
+    borderWidth: 1,
+    borderColor: '#b9dfc6',
+  },
+  welcomeTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#064E3B',
+    marginBottom: 6,
+  },
+  welcomeText: {
+    fontSize: 14,
+    color: '#2f4f3a',
+    lineHeight: 20,
+    marginBottom: 14,
+  },
+  welcomeButton: {
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 4,
+    backgroundColor: '#2d9e5f',
+  },
+  welcomeButtonText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  shareMessage: {
+    marginTop: 10,
+    fontSize: 13,
+    color: '#2f4f3a',
+    textAlign: 'center',
+  },
+  shareMessageDark: {
+    marginTop: -4,
+    marginBottom: 12,
+  },
+  roundsCounted: {
+    fontSize: 11,
+    fontWeight: '400',
+    color: '#666',
+  },
+  leaderboardNote: {
+    fontSize: 12,
+    color: '#666',
+    marginTop: 8,
+    lineHeight: 17,
+  },
+  modeSwitch: {
+    minHeight: 40,
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  modeSwitchText: {
+    color: '#1f7a47',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  holeCountRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 8,
   },
   loadingText: {
     fontSize: 14,
@@ -1872,7 +1971,8 @@ const styles = StyleSheet.create({
     padding: 14,
   },
   courseInfo: {
-    paddingLeft: 38,
+    paddingLeft: 46,
+    minHeight: 68,
     paddingRight: 8,
     marginBottom: 4,
   },
@@ -2008,8 +2108,8 @@ const styles = StyleSheet.create({
   orderButton: {
     backgroundColor: 'rgba(45,158,95,0.08)',
     borderRadius: 3,
-    width: 26,
-    height: 20,
+    width: 34,
+    height: 32,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 3,
@@ -2018,8 +2118,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(200,200,200,0.1)',
   },
   orderButtonText: {
-    color: '#2d9e5f',
-    fontSize: 12,
+    color: '#1f7a47',
+    fontSize: 15,
     fontWeight: '600',
   },
   disabledOrderButtonText: {
@@ -2338,19 +2438,18 @@ const styles = StyleSheet.create({
 
   // Group Scorecards
   createScorecardButton: {
-    marginTop: 10,
-    paddingVertical: 10,
+    marginTop: 12,
+    minHeight: 44,
+    justifyContent: 'center',
     paddingHorizontal: 14,
     borderRadius: 4,
-    borderWidth: 1,
-    borderColor: '#2d9e5f',
-    borderStyle: 'dashed',
+    backgroundColor: '#2d9e5f',
     alignItems: 'center',
   },
   createScorecardText: {
-    color: '#2d9e5f',
-    fontSize: 13,
-    fontWeight: '500',
+    color: 'white',
+    fontSize: 14,
+    fontWeight: '600',
   },
   scorecardRow: {
     flexDirection: 'row',
@@ -2402,7 +2501,10 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   scorecardDeleteBtn: {
-    padding: 12,
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
     backgroundColor: 'transparent',
   },
   scorecardDeleteText: {

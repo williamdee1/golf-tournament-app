@@ -1,62 +1,48 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { API_ENDPOINTS } from '../config/api';
+import { AppNavigation, AppRoute } from '../navigation/types';
+import { roundStats, formatToPar } from '../utils/scoring';
 
 type Props = {
-  navigation: any;
-  route: { params: any };
+  navigation: AppNavigation;
+  route: AppRoute;
   user?: any;
   sessionToken?: string;
-};
-
-const calculateStableford = (score: number, par: number, holeSI: number, courseHandicap: number): number => {
-  const strokes = Math.floor(courseHandicap / 18) + (holeSI <= (courseHandicap % 18) ? 1 : 0);
-  const diff = score - (par + strokes);
-  if (diff <= -4) return 6;
-  if (diff === -3) return 5;
-  if (diff === -2) return 4;
-  if (diff === -1) return 3;
-  if (diff === 0) return 2;
-  if (diff === 1) return 1;
-  return 0;
 };
 
 export default function RoundLeaderboard({ navigation, route, sessionToken }: Props) {
   const { tournamentId, course, tournamentName } = route.params;
   const [tournament, setTournament] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const response = await fetch(API_ENDPOINTS.tournamentDetail(tournamentId), {
+        headers: { 'Authorization': `Bearer ${sessionToken}` },
+      });
+      const data = await response.json();
+      if (data.success) setTournament(data.tournament);
+      else setError(data.error || 'Could not load the leaderboard.');
+    } catch (err) {
+      setError('No connection. Check your signal and try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    fetch(API_ENDPOINTS.tournamentDetail(tournamentId), {
-      headers: { 'Authorization': `Bearer ${sessionToken}` },
-    })
-      .then(r => r.json())
-      .then(data => { if (data.success) setTournament(data.tournament); })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    load();
   }, []);
 
   const buildPlayerStats = (name: string, id: string, courseScores: any, courseHandicap: number, isGuest = false) => {
-    let gross = 0;
-    let par = 0;
-    let pts = 0;
-    let holesCompleted = 0;
-
-    course.holes.forEach((hole: any, i: number) => {
-      const hNum = hole.number || (i + 1);
-      const score = courseScores[hNum];
-      if (typeof score === 'number' && score > 0) {
-        gross += score;
-        par += hole.par;
-        pts += calculateStableford(score, hole.par, hole.handicap || 0, courseHandicap);
-        holesCompleted++;
-      }
-    });
-
-    const toPar = gross > 0 ? gross - par : null;
-    const toParText = toPar === null ? '-' : toPar === 0 ? 'E' : toPar > 0 ? `+${toPar}` : `${toPar}`;
-    const thru = holesCompleted === 0 ? '-' : holesCompleted === course.holes.length ? 'F' : String(holesCompleted);
-    return { name, id, gross, pts, holesCompleted, toParText, thru, isGuest, courseScores, courseHandicap };
+    const stats = roundStats(course.holes || [], courseScores, courseHandicap);
+    const thru = stats.holesPlayed === 0 ? '-' : stats.complete ? 'F' : String(stats.holesPlayed);
+    const toParText = stats.holesPlayed === 0 ? '-' : formatToPar(stats.toPar);
+    return { name, id, pts: stats.points, holesCompleted: stats.holesPlayed, toParText, thru, isGuest, courseScores, courseHandicap };
   };
 
   const playerData = (tournament?.players || []).map((player: any) => {
@@ -112,51 +98,68 @@ export default function RoundLeaderboard({ navigation, route, sessionToken }: Pr
         <Text style={styles.subtitle}>ROUND LEADERBOARD</Text>
       </View>
 
-      {loading ? (
+      {loading && !tournament ? (
         <View style={styles.loadingState}>
           <ActivityIndicator color="#2d9e5f" />
         </View>
       ) : (
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-          <View style={styles.card}>
-            <View style={[styles.row, styles.headerRow]}>
-              <Text style={[styles.headerText, { width: 28 }]}>#</Text>
-              <Text style={[styles.headerText, { flex: 1 }]}>Player</Text>
-              <Text style={[styles.headerText, { width: 44, textAlign: 'center' }]}>Thru</Text>
-              <Text style={[styles.headerText, { width: 60, textAlign: 'center' }]}>To Par</Text>
-              <Text style={[styles.headerText, { width: 52, textAlign: 'center' }]}>Pts</Text>
-            </View>
+          <View style={styles.statusRow}>
+            <Text style={[styles.statusText, !!error && styles.errorText]}>
+              {loading ? 'Updating...' : error || 'Tap a player to see their card'}
+            </Text>
+            <TouchableOpacity style={styles.refreshButton} onPress={load} disabled={loading} activeOpacity={0.7}>
+              {loading ? <ActivityIndicator color="#1f7a47" size="small" /> : <Text style={styles.refreshText}>{error ? 'Retry' : '↻ Refresh'}</Text>}
+            </TouchableOpacity>
+          </View>
 
-            {playerData.map((entry: any, index: number) => (
-              <View key={entry.id} style={[styles.row, index % 2 === 1 && styles.rowAlt]}>
-                <Text style={[styles.rankText, { width: 28 }]}>
-                  {entry.holesCompleted > 0 ? index + 1 : '—'}
-                </Text>
-                <Text style={[styles.playerText, { flex: 1 }]}>{entry.name}</Text>
-                <Text style={[styles.mutedText, { width: 44, textAlign: 'center' }]}>{entry.thru}</Text>
-                <Text style={[
-                  styles.toParText,
-                  { width: 60, textAlign: 'center' },
-                  entry.holesCompleted === 0 && styles.mutedText,
-                ]}>
-                  {entry.toParText}
-                </Text>
+          {tournament && (
+            <View style={styles.card}>
+              <View style={[styles.row, styles.headerRow]}>
+                <Text style={[styles.headerText, { width: 28 }]}>#</Text>
+                <Text style={[styles.headerText, { flex: 1 }]}>Player</Text>
+                <Text style={[styles.headerText, { width: 44, textAlign: 'center' }]}>Thru</Text>
+                <Text style={[styles.headerText, { width: 60, textAlign: 'center' }]}>To Par</Text>
+                <Text style={[styles.headerText, { width: 52, textAlign: 'center' }]}>Pts</Text>
+              </View>
+
+              {playerData.length === 0 && (
+                <View style={styles.row}>
+                  <Text style={styles.mutedText}>No players yet</Text>
+                </View>
+              )}
+
+              {playerData.map((entry: any, index: number) => (
                 <TouchableOpacity
+                  key={entry.id}
+                  style={[styles.row, index % 2 === 1 && styles.rowAlt]}
                   onPress={() => goToScorecard(entry)}
                   disabled={entry.holesCompleted === 0}
-                  style={{ width: 52, alignItems: 'center' }}
+                  activeOpacity={0.7}
                 >
+                  <Text style={[styles.rankText, { width: 28 }]}>
+                    {entry.holesCompleted > 0 ? index + 1 : '—'}
+                  </Text>
+                  <Text style={[styles.playerText, { flex: 1 }]} numberOfLines={1}>{entry.name}</Text>
+                  <Text style={[styles.mutedText, { width: 44, textAlign: 'center' }]}>{entry.thru}</Text>
+                  <Text style={[
+                    styles.toParText,
+                    { width: 60, textAlign: 'center' },
+                    entry.holesCompleted === 0 && styles.mutedText,
+                  ]}>
+                    {entry.toParText}
+                  </Text>
                   <Text style={[
                     styles.pointsText,
-                    { textAlign: 'center', textDecorationLine: entry.holesCompleted > 0 ? 'underline' : 'none' },
+                    { width: 52, textAlign: 'center' },
                     entry.holesCompleted === 0 && styles.mutedText,
                   ]}>
                     {entry.holesCompleted > 0 ? entry.pts : '-'}
                   </Text>
                 </TouchableOpacity>
-              </View>
-            ))}
-          </View>
+              ))}
+            </View>
+          )}
         </ScrollView>
       )}
     </View>
@@ -175,12 +178,16 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   backButton: {
-    marginBottom: 12,
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    justifyContent: 'center',
+    marginTop: -12,
+    marginBottom: 4,
   },
   backButtonText: {
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: 13,
-    fontWeight: '400',
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 15,
+    fontWeight: '500',
   },
   title: {
     fontSize: 22,
@@ -190,9 +197,37 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   subtitle: {
-    fontSize: 10,
-    color: 'rgba(255,255,255,0.4)',
+    fontSize: 11,
+    color: 'rgba(255,255,255,0.75)',
     letterSpacing: 2.5,
+    fontWeight: '600',
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  statusText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#666',
+  },
+  errorText: {
+    color: '#c62828',
+  },
+  refreshButton: {
+    minHeight: 40,
+    minWidth: 96,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#2d9e5f',
+  },
+  refreshText: {
+    color: '#1f7a47',
+    fontSize: 14,
     fontWeight: '600',
   },
   loadingState: {
@@ -215,6 +250,7 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 50,
     paddingVertical: 13,
     paddingHorizontal: 14,
     borderBottomWidth: 1,
@@ -224,14 +260,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#f7f9f7',
   },
   headerText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
-    color: 'rgba(255,255,255,0.7)',
+    color: 'rgba(255,255,255,0.9)',
     letterSpacing: 0.5,
   },
   rankText: {
-    fontSize: 13,
-    color: '#bbb',
+    fontSize: 14,
+    color: '#666',
     fontWeight: '500',
   },
   playerText: {
@@ -241,12 +277,12 @@ const styles = StyleSheet.create({
   },
   mutedText: {
     fontSize: 13,
-    color: '#bbb',
+    color: '#767676',
   },
   toParText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#2d9e5f',
+    color: '#1f7a47',
   },
   pointsText: {
     fontSize: 14,

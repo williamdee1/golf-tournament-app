@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const authRouter = require('./auth');
 const persistence = require('../services/persistence');
 const emailService = require('../services/emailService');
+const scoring = require('../services/scoring');
 
 const router = express.Router();
 
@@ -77,54 +78,23 @@ const canScoreFor = (tournament, user, targetPlayerId, courseId) =>
 const isLockedFor = (tournament, user) => tournament.status === 'completed' && tournament.createdBy !== user.id;
 const LOCKED_ERROR = { error: 'This tournament has ended' };
 
-// Stableford points for one hole (same rules as the app leaderboard)
-const calculateStablefordPoints = (score, holePar, holeHandicap, courseHandicap) => {
-  if (!score || courseHandicap === undefined) return 0;
-  const strokesReceived = Math.floor(courseHandicap / 18) + (holeHandicap <= (courseHandicap % 18) ? 1 : 0);
-  const difference = score - (holePar + strokesReceived);
-  if (difference <= -4) return 6;
-  return Math.max(0, 2 - difference);
-};
-
-// Final standings and stats for the end-of-tournament email.
-// Ranking matches FullLeaderboard: average of each player's best 3 Stableford rounds.
+// Final standings and stats for the end-of-tournament email, ranked the same way as the app's leaderboards
 const buildTournamentSummary = (tournament) => {
   const courses = tournament.courses || [];
 
-  const standings = (tournament.players || []).map(player => {
-    const rounds = courses.map(course => {
-      const courseScores = tournament.scores?.[player.id]?.[course.id];
-      if (!courseScores) return null;
-      const courseHandicap = tournament.handicaps?.[player.id]?.[course.id] || 0;
-      const round = { courseName: course.name, courseHandicap, points: 0, gross: 0, toPar: 0, birdies: 0, eagles: 0 };
-      (course.holes || []).forEach((hole, holeIndex) => {
-        const holeScore = courseScores[hole.number || (holeIndex + 1)];
-        if (typeof holeScore !== 'number') return;
-        round.points += calculateStablefordPoints(holeScore, hole.par, hole.handicap, courseHandicap);
-        round.gross += holeScore;
-        round.toPar += holeScore - hole.par;
-        if (holeScore < hole.par) round.birdies += 1;
-        if (holeScore <= hole.par - 2) round.eagles += 1;
-      });
-      return round;
-    });
+  const standings = scoring.playerStandings(tournament).map(s => ({
+    username: s.player.username,
+    rounds: s.rounds,
+    top3Avg: s.average,
+    roundsCounted: s.roundsCounted,
+    totalPoints: s.totalPoints,
+    birdies: s.birdies,
+    eagles: s.eagles,
+    toPar: s.toPar
+  }));
 
-    const played = rounds.filter(Boolean);
-    const top3 = played.map(r => r.points).sort((a, b) => b - a).slice(0, 3);
-    const sum = (key) => played.reduce((s, r) => s + r[key], 0);
-
-    return {
-      username: player.username,
-      rounds,
-      top3Avg: top3.length > 0 ? top3.reduce((s, v) => s + v, 0) / top3.length : 0,
-      totalPoints: sum('points'),
-      birdies: sum('birdies'),
-      eagles: sum('eagles'),
-      toPar: played.length > 0 ? sum('toPar') : null
-    };
-  }).sort((a, b) => b.top3Avg - a.top3Avg);
-
-  const allRounds = standings.flatMap(s => s.rounds.filter(Boolean).map(r => ({ ...r, username: s.username })));
+  // Only finished rounds compete for best round
+  const allRounds = standings.flatMap(s => s.rounds.filter(r => r && r.complete).map(r => ({ ...r, username: s.username })));
   const bestRound = allRounds.reduce((best, r) => (!best || r.points > best.points ? r : best), null);
   const mostBirdies = standings.reduce((best, s) => (!best || s.birdies > best.birdies ? s : best), null);
 
@@ -1427,13 +1397,17 @@ router.put('/:id/reorder-courses', authRouter.authenticateUser, (req, res) => {
       });
     }
 
-    // Reorder courses based on the provided order
+    // Reorder courses based on the provided order. Courses missing from the list (e.g. one added
+    // from another device since the app loaded) keep their place at the end rather than being dropped.
     const reorderedCourses = [];
     courseOrder.forEach(courseId => {
       const course = tournament.courses.find(c => c.id === courseId);
-      if (course) {
+      if (course && !reorderedCourses.includes(course)) {
         reorderedCourses.push(course);
       }
+    });
+    tournament.courses.forEach(course => {
+      if (!reorderedCourses.includes(course)) reorderedCourses.push(course);
     });
 
     // Update the tournament with the new course order

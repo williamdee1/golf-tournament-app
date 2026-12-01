@@ -73,7 +73,6 @@ export const API_ENDPOINTS = {
     `${API_BASE_URL}/api/tournaments/${tournamentId}/scorecards/${scorecardId}/guest-handicap`,
 
   // Golf Course Data
-  golfSearch: `${API_BASE_URL}/api/golf/search`,
   golfScrape: `${API_BASE_URL}/api/golf/scrape-url`,
 
   // Test endpoint

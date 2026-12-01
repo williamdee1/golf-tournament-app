@@ -1,7 +1,6 @@
 import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, View } from 'react-native';
 import { useState, useEffect, useRef } from 'react';
-import ApiTestScreen from './src/screens/ApiTestScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import CreateTournament from './src/screens/CreateTournament';
 import TournamentDetail from './src/screens/TournamentDetail';
@@ -14,28 +13,43 @@ import RoundLeaderboard from './src/screens/RoundLeaderboard';
 const isWeb = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 
 
+type HistoryState = { appNav: true; screen: string; params: any; index: number };
+
+// On the web every screen is a browser history entry holding the screen and its params, so the
+// browser's back/forward buttons, a page refresh and the app's own Back button all agree.
+const currentHistoryState = (): HistoryState | null =>
+  isWeb && window.history.state?.appNav ? window.history.state : null;
+
 export default function App() {
   const [currentScreen, setCurrentScreen] = useState('home');
   const [screenParams, setScreenParams] = useState({});
+  // Back stack for native; on the web the browser's history is the back stack
   const [screenHistory, setScreenHistory] = useState<Array<{screen: string, params: any}>>([]);
   const [user, setUser] = useState<any>(null);
   const [sessionToken, setSessionToken] = useState('');
   // Track whether initial session restore has run
   const [sessionRestored, setSessionRestored] = useState(false);
-  // Ref so popstate handler always sees latest history
-  const screenHistoryRef = useRef<Array<{screen: string, params: any}>>([]);
   // Tournament ID from a shared link (?tournament=ABC123), opened once the user is logged in
   const linkedTournamentIdRef = useRef<string | null>(null);
+
+  const showScreen = (screen: string, params: any) => {
+    setCurrentScreen(screen);
+    setScreenParams(params || {});
+  };
+
+  // Shows a screen without adding a Back step
+  const replaceScreen = (screen: string, params: any) => {
+    if (isWeb) {
+      const index = currentHistoryState()?.index || 0;
+      window.history.replaceState({ appNav: true, screen, params: params || {}, index }, '', window.location.pathname);
+    }
+    showScreen(screen, params);
+  };
 
   const openLinkedTournament = () => {
     const params = { tournamentId: linkedTournamentIdRef.current, tournamentName: '', isExisting: true };
     linkedTournamentIdRef.current = null;
-    setCurrentScreen('TournamentDetail');
-    setScreenParams(params);
-    try {
-      sessionStorage.setItem('golf_screen', 'TournamentDetail');
-      sessionStorage.setItem('golf_screen_params', JSON.stringify(params));
-    } catch (_) {}
+    replaceScreen('TournamentDetail', params);
   };
 
   // Restore session from localStorage on first load
@@ -44,60 +58,38 @@ export default function App() {
       try {
         linkedTournamentIdRef.current = new URLSearchParams(window.location.search).get('tournament');
       } catch (_) {}
+      const restored = currentHistoryState();
       try {
         const storedUser = localStorage.getItem('golf_user');
         const storedToken = localStorage.getItem('golf_token');
         if (storedUser && storedToken) {
           setUser(JSON.parse(storedUser));
           setSessionToken(storedToken);
-          // Restore last screen from sessionStorage (survives refresh, not new tab)
-          const storedScreen = sessionStorage.getItem('golf_screen');
-          const storedParams = sessionStorage.getItem('golf_screen_params');
           if (linkedTournamentIdRef.current) {
             openLinkedTournament();
-          } else if (storedScreen && storedScreen !== 'login') {
-            setCurrentScreen(storedScreen);
-            setScreenParams(storedParams ? JSON.parse(storedParams) : {});
-          } else {
-            setCurrentScreen('home');
+          } else if (restored && restored.screen !== 'login') {
+            // A refresh keeps the screen the user was on
+            showScreen(restored.screen, restored.params);
           }
         }
       } catch (_) {}
+      // Mark this entry as the app's, and drop any ?tournament= so a refresh doesn't re-open the link
+      if (!currentHistoryState()) {
+        window.history.replaceState({ appNav: true, screen: 'home', params: {}, index: 0 }, '', window.location.pathname);
+      } else if (window.location.search) {
+        window.history.replaceState(window.history.state, '', window.location.pathname);
+      }
     }
     setSessionRestored(true);
-
-    // Push an initial history entry so the first back press is handled by us,
-    // not by the browser navigating away from the app.
-    // Also strips any ?tournament= query so a refresh doesn't re-open the link.
-    if (isWeb) {
-      window.history.replaceState({ appNav: true }, '', window.location.pathname);
-    }
   }, []);
 
-  // Keep ref in sync with state for use inside event listeners
-  useEffect(() => {
-    screenHistoryRef.current = screenHistory;
-  }, [screenHistory]);
-
-  // Intercept browser/OS back button
+  // Browser back/forward: show whichever screen that history entry holds
   useEffect(() => {
     if (!isWeb) return;
 
-    const handlePopState = () => {
-      const history = screenHistoryRef.current;
-      if (history.length > 0) {
-        const prev = history[history.length - 1];
-        setScreenHistory(h => h.slice(0, -1));
-        setCurrentScreen(prev.screen);
-        setScreenParams(prev.params);
-        // Keep a history entry so subsequent back presses still fire popstate
-        window.history.pushState({ appNav: true }, '');
-      } else {
-        // No more app history — push a guard entry so the next back press
-        // goes back to the previous site rather than doing nothing.
-        window.history.pushState({ appNav: true }, '');
-        setCurrentScreen('home');
-      }
+    const handlePopState = (event: PopStateEvent) => {
+      const state = event.state?.appNav ? event.state : null;
+      showScreen(state?.screen || 'home', state?.params || {});
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -117,7 +109,7 @@ export default function App() {
     if (linkedTournamentIdRef.current) {
       openLinkedTournament();
     } else {
-      setCurrentScreen('home');
+      replaceScreen('home', {});
     }
   };
 
@@ -126,49 +118,40 @@ export default function App() {
       try {
         localStorage.removeItem('golf_user');
         localStorage.removeItem('golf_token');
-        sessionStorage.removeItem('golf_screen');
-        sessionStorage.removeItem('golf_screen_params');
       } catch (_) {}
     }
     setUser(null);
     setSessionToken('');
-    setCurrentScreen('login');
     setScreenHistory([]);
+    replaceScreen('login', {});
   };
 
   const navigation = {
     navigate: (screen: string, params?: any) => {
-      setScreenHistory(prev => [...prev, { screen: currentScreen, params: screenParams }]);
-      setCurrentScreen(screen);
-      setScreenParams(params || {});
       if (isWeb) {
-        window.history.pushState({ appNav: true }, '');
-        try {
-          sessionStorage.setItem('golf_screen', screen);
-          sessionStorage.setItem('golf_screen_params', JSON.stringify(params || {}));
-        } catch (_) {}
+        const index = (currentHistoryState()?.index || 0) + 1;
+        window.history.pushState({ appNav: true, screen, params: params || {}, index }, '');
+      } else {
+        setScreenHistory(prev => [...prev, { screen: currentScreen, params: screenParams }]);
       }
+      showScreen(screen, params);
     },
+    replace: replaceScreen,
     goBack: () => {
+      if (isWeb) {
+        if ((currentHistoryState()?.index || 0) > 0) {
+          window.history.back(); // the popstate handler shows the previous screen
+        } else {
+          replaceScreen('home', {});
+        }
+        return;
+      }
       if (screenHistory.length > 0) {
         const prev = screenHistory[screenHistory.length - 1];
         setScreenHistory(h => h.slice(0, -1));
-        setCurrentScreen(prev.screen);
-        setScreenParams(prev.params);
-        if (isWeb) {
-          try {
-            sessionStorage.setItem('golf_screen', prev.screen);
-            sessionStorage.setItem('golf_screen_params', JSON.stringify(prev.params || {}));
-          } catch (_) {}
-        }
+        showScreen(prev.screen, prev.params);
       } else {
-        setCurrentScreen('home');
-        if (isWeb) {
-          try {
-            sessionStorage.removeItem('golf_screen');
-            sessionStorage.removeItem('golf_screen_params');
-          } catch (_) {}
-        }
+        showScreen('home', {});
       }
     }
   };
@@ -182,10 +165,8 @@ export default function App() {
     }
 
     switch (currentScreen) {
-      case 'api':
-        return <ApiTestScreen />;
       case 'CreateTournament':
-        return <CreateTournament navigation={navigation} />;
+        return <CreateTournament navigation={navigation} sessionToken={sessionToken} />;
       case 'TournamentDetail':
         // Keyed so moving between seasons of a tournament starts the screen afresh
         return <TournamentDetail key={(screenParams as any).tournamentId} navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
@@ -206,7 +187,9 @@ export default function App() {
 
   return (
     <View style={styles.container}>
-      {renderScreen()}
+      <View style={styles.page}>
+        {renderScreen()}
+      </View>
       <StatusBar style="auto" />
     </View>
   );
@@ -215,6 +198,14 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#dfe6df',
+  },
+  // On a wide (desktop) browser keep the app phone-to-tablet width rather than stretching
+  page: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    backgroundColor: '#f0f3f0',
   },
 });
