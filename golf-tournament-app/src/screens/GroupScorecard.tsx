@@ -556,12 +556,16 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
 
                       {scoreDisplay}
 
+                      {/* Hold to pick up, same as the Pick up button */}
                       <TouchableOpacity
                         style={styles.scoreBtn}
                         onPress={() => stepScore(playerId, holeNumber, currentScore, holePar || 4, 1)}
+                        onLongPress={() => setScore(playerId, holeNumber, pickupScore(holePar || 4, currentHole.handicap, handicapOf(playerId)), true)}
+                        delayLongPress={500}
                         accessibilityLabel={`One more for ${playerName}`}
+                        accessibilityHint="Hold to pick up"
                       >
-                        <Text style={styles.scoreBtnText}>+</Text>
+                        <Text style={styles.scoreBtnText} selectable={false}>+</Text>
                       </TouchableOpacity>
                     </View>
 
