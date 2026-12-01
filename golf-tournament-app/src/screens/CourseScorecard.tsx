@@ -287,16 +287,6 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
         </View>
       </View>
 
-      {/* Key to the score marks */}
-      <View style={styles.legend}>
-        {[[2, 'Eagle'], [3, 'Birdie'], [4, 'Par'], [5, 'Bogey'], [6, 'Double+']].map(([score, label]) => (
-          <View key={label} style={styles.legendItem}>
-            <ScoreMark score={score as number} par={4} size={26} />
-            <Text style={styles.legendText}>{label}</Text>
-          </View>
-        ))}
-      </View>
-
       {/* Front 9 */}
       <View style={styles.nineSection}>
         <Text style={styles.nineTitle}>Front 9</Text>
@@ -434,26 +424,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#666',
     marginTop: 2,
-  },
-  legend: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 14,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    backgroundColor: '#ffffff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#e8ece8',
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  legendText: {
-    fontSize: 12,
-    color: '#555',
   },
   summaryLabel: {
     fontSize: 12,
