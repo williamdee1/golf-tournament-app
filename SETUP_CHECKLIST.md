@@ -81,11 +81,11 @@ Needs a paid Apple Developer Program membership ($99/year). Apple sign-in does *
 - [ ] **Email Results** on the completed tournament sends it again
 
 **Google**
-- [ ] The **Continue with Google** button shows on the login screen
-- [ ] First sign-in: choose **"Already have a Caddie account? Link it"** and enter your existing username and password
+- [ ] The login screen shows only **Continue with Google** / **Continue with Apple** (no username/password form)
+- [ ] First sign-in: it asks "Have you played on Caddie before?" → **Yes, link my old account** → enter your existing username and password
 - [ ] Your existing tournaments are all there
 - [ ] Sign out, then sign in with Google again: it goes straight in
-- [ ] Your username and password still work too
+- [ ] Already made a new Google account by mistake (no tournaments)? The home screen shows **Link your old account**: enter your old username and password and it switches you to the old account
 
 **Apple** (live site only)
 - [ ] Repeat the Google checks with **Continue with Apple**
@@ -95,10 +95,10 @@ Needs a paid Apple Developer Program membership ($99/year). Apple sign-in does *
 - [ ] Switch airplane mode off: the banner disappears within a few seconds and the score shows on the leaderboard
 
 **Security clean-up**
-- [ ] Try signing in on the live site as `TestPlayer1` / `password123`. If it works, those demo accounts exist in production; tell Claude so they can be removed
+- [ ] Ask Claude to check whether the demo accounts `TestPlayer1` / `TestPlayer2` (password `password123`) exist in production, and remove them if they do. The live site no longer has a password sign-in to try it with
 
 **Friends**
-- [ ] Tell everyone: the first time you use Google or Apple, choose **"Link it"** and enter your existing username and password. Otherwise you get a new, empty account, and there's no way to merge it afterwards.
+- [ ] Tell everyone: the first time you use Google or Apple, answer **Yes, link my old account** and enter your existing username and password. If someone picks "I'm new" by mistake, they can fix it from **Link your old account** on the home screen, as long as they haven't joined a tournament with the new account.
 
 ---
 
@@ -118,5 +118,5 @@ Needs a paid Apple Developer Program membership ($99/year). Apple sign-in does *
 ## Later (optional)
 
 - [ ] Google/Apple sign-in in the native iOS/Android apps (needs native SDKs and a dev build; Apple requires Apple sign-in on iOS if Google is offered)
-- [ ] Show password-login error messages on web (currently `Alert.alert`, which does nothing in browsers)
+- [ ] Turn off username/password sign-up and sign-in on the server too. The web app no longer offers them, but the API still accepts them, and the native apps still use them until native Google/Apple sign-in exists
 - [ ] Hash stored passwords (currently plain text)

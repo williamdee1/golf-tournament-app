@@ -174,17 +174,44 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
   const [endEmail, setEndEmail] = useState('');
   const [isEnding, setIsEnding] = useState(false);
   const [endResult, setEndResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [series, setSeries] = useState<{ seasons: any[]; pastPlayers: any[]; pastCourses: any[] } | null>(null);
+  const [showRenewModal, setShowRenewModal] = useState(false);
+  const [renewName, setRenewName] = useState('');
+  const [isRenewing, setIsRenewing] = useState(false);
+  const [renewError, setRenewError] = useState('');
+  const [showPastPlayersModal, setShowPastPlayersModal] = useState(false);
+  const [selectedPastPlayers, setSelectedPastPlayers] = useState<string[]>([]);
+  const [isAddingPlayers, setIsAddingPlayers] = useState(false);
+  const [pastPlayersError, setPastPlayersError] = useState('');
+  const [copyingCourseId, setCopyingCourseId] = useState<string | null>(null);
+  const [copyCourseError, setCopyCourseError] = useState('');
 
   // Opening from an emailed link only passes the ID, so fall back to the loaded name
   const tournamentName = tournament?.name || initialTournamentName || '';
   const isCompleted = tournament?.status === 'completed';
+  const isCreator = !!tournament && tournament.createdBy === user?.id;
+  const isLatestSeason = !!series && series.seasons[series.seasons.length - 1]?.id === tournament?.id;
 
   // Load existing tournament data when component mounts
   useEffect(() => {
     if (isExisting && tournamentId && user && sessionToken) {
       loadTournamentData();
+      loadSeries();
     }
   }, [isExisting, tournamentId, user, sessionToken]);
+
+  // Seasons of this tournament, and the players and courses from its other seasons that can be re-added
+  const loadSeries = async () => {
+    try {
+      const response = await fetch(API_ENDPOINTS.tournamentSeries(tournamentId), {
+        headers: { 'Authorization': `Bearer ${sessionToken}` },
+      });
+      const data = await response.json();
+      if (data.success) setSeries(data);
+    } catch (error) {
+      console.error('Error loading seasons:', error);
+    }
+  };
 
   const loadTournamentData = async () => {
     setIsLoadingTournament(true);
@@ -585,6 +612,102 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
     setEndResult(null);
   };
 
+  const openRenewModal = () => {
+    // "LIT 2026" becomes "LIT 2027"; a name without a year is left for the creator to edit
+    setRenewName(tournamentName.replace(/(.*)\b((?:19|20)\d{2})\b/, (_: string, before: string, year: string) => before + (Number(year) + 1)));
+    setRenewError('');
+    setShowRenewModal(true);
+  };
+
+  const renewTournament = async () => {
+    setIsRenewing(true);
+    setRenewError('');
+    try {
+      const response = await fetch(API_ENDPOINTS.renewTournament(tournament.id), {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: renewName.trim() }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        setShowRenewModal(false);
+        navigation.navigate('TournamentDetail', {
+          tournamentId: data.tournament.id,
+          tournamentName: data.tournament.name,
+          isExisting: true,
+        });
+      } else {
+        setRenewError(data.error || 'Failed to renew tournament');
+      }
+    } catch (error) {
+      setRenewError('Failed to connect to server. Please try again.');
+    } finally {
+      setIsRenewing(false);
+    }
+  };
+
+  const closePastPlayersModal = () => {
+    setShowPastPlayersModal(false);
+    setSelectedPastPlayers([]);
+    setPastPlayersError('');
+  };
+
+  const addPastPlayers = async () => {
+    setIsAddingPlayers(true);
+    setPastPlayersError('');
+    try {
+      const response = await fetch(API_ENDPOINTS.addPastPlayers(tournament.id), {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerIds: selectedPastPlayers }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        setTournament(data.tournament);
+        closePastPlayersModal();
+        loadSeries();
+      } else {
+        setPastPlayersError(data.error || 'Failed to add players');
+      }
+    } catch (error) {
+      setPastPlayersError('Failed to connect to server. Please try again.');
+    } finally {
+      setIsAddingPlayers(false);
+    }
+  };
+
+  const openAddCourseModal = () => {
+    setCopyCourseError('');
+    setShowAddCourseModal(true);
+    // Refresh, since courses may have been added or removed since the list was loaded
+    if (tournament) loadSeries();
+  };
+
+  const copyPastCourse = async (pastCourse: any) => {
+    setCopyingCourseId(pastCourse.courseId);
+    setCopyCourseError('');
+    try {
+      const response = await fetch(API_ENDPOINTS.copyCourse(tournament.id), {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tournamentId: pastCourse.tournamentId, courseId: pastCourse.courseId }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        setTournament(data.tournament);
+        setCourses(data.tournament.courses);
+        setShowAddCourseModal(false);
+        loadSeries();
+      } else {
+        setCopyCourseError(data.error || 'Failed to add course');
+      }
+    } catch (error) {
+      setCopyCourseError('Failed to connect to server. Please try again.');
+    } finally {
+      setCopyingCourseId(null);
+    }
+  };
+
   const toggleScorecardPlayer = (playerId: string) => {
     setScorecardSelectedPlayers(prev =>
       prev.includes(playerId) ? prev.filter(id => id !== playerId) : [...prev, playerId]
@@ -613,6 +736,28 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           </View>
         ) : (
           <Text style={styles.headerSubtitle}>Add courses and start your tournament</Text>
+        )}
+        {series && series.seasons.length > 1 && (
+          <View style={styles.seasonRow}>
+            {series.seasons.map((season: any) => {
+              const isCurrent = season.id === tournament?.id;
+              return (
+                <TouchableOpacity
+                  key={season.id}
+                  style={[styles.seasonChip, isCurrent && styles.seasonChipCurrent]}
+                  disabled={isCurrent}
+                  onPress={() => navigation.navigate('TournamentDetail', {
+                    tournamentId: season.id,
+                    tournamentName: season.name,
+                    isExisting: true,
+                  })}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.seasonChipText, isCurrent && styles.seasonChipTextCurrent]}>{season.name}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         )}
       </View>
 
@@ -648,7 +793,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.addButton}
-            onPress={() => setShowAddCourseModal(true)}
+            onPress={openAddCourseModal}
           >
             <Text style={styles.addButtonText}>+ Add</Text>
           </TouchableOpacity>
@@ -666,7 +811,6 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           </View>
         ) : (
           courses.map((course, courseIndex) => {
-            const isCreator = tournament?.createdBy === user?.id;
             const selectedTeeIndex = tournament?.courseSettings?.[course.id]?.selectedTeeIndex || 0;
             const selectedTee = course.tees?.[selectedTeeIndex] || course.tees?.[0];
 
@@ -955,6 +1099,20 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           </TouchableOpacity>
         )}
 
+        {isCreator && isCompleted && isLatestSeason && (
+          <TouchableOpacity style={styles.primaryButton} onPress={openRenewModal}>
+            <Text style={styles.primaryButtonText}>↻  Renew for Next Season</Text>
+          </TouchableOpacity>
+        )}
+
+        {isCreator && !isCompleted && (series?.pastPlayers.length || 0) > 0 && (
+          <TouchableOpacity style={styles.shareButton} onPress={() => setShowPastPlayersModal(true)}>
+            <Text style={styles.shareButtonText}>
+              + Add Players From Previous Seasons ({series?.pastPlayers.length})
+            </Text>
+          </TouchableOpacity>
+        )}
+
         {(tournament || isExisting) && (
           <TouchableOpacity
             style={styles.shareButton}
@@ -975,7 +1133,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           </TouchableOpacity>
         )}
 
-        {tournament && tournament.createdBy === user?.id && (
+        {isCreator && (
           <TouchableOpacity
             style={isCompleted ? styles.shareButton : styles.endButton}
             onPress={() => setShowEndModal(true)}
@@ -1042,6 +1200,105 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                 </View>
               </>
             )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Renew Tournament Modal */}
+      <Modal
+        visible={showRenewModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowRenewModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Renew for Next Season</Text>
+            <Text style={styles.modalSubtitle}>
+              Starts a new season linked to {tournamentName}. You can then re-add its players and courses.
+            </Text>
+            <TextInput
+              style={[styles.urlInput, { minHeight: 44, marginBottom: 12 }]}
+              placeholder="New season name, e.g. LIT 2027"
+              value={renewName}
+              onChangeText={setRenewName}
+              autoFocus
+            />
+            {!!renewError && <Text style={styles.endError}>{renewError}</Text>}
+            <View style={[styles.modalActions, { marginTop: 12 }]}>
+              <TouchableOpacity style={styles.modalCancelButton} onPress={() => setShowRenewModal(false)}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalAddButton, (!renewName.trim() || isRenewing) && styles.disabledButton]}
+                onPress={renewTournament}
+                disabled={!renewName.trim() || isRenewing}
+              >
+                <Text style={styles.modalAddText}>{isRenewing ? 'Creating...' : 'Create Season'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Add Players From Previous Seasons Modal */}
+      <Modal
+        visible={showPastPlayersModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={closePastPlayersModal}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Add Players</Text>
+            <Text style={styles.modalSubtitle}>Players from previous seasons</Text>
+            <TouchableOpacity
+              style={styles.selectAllButton}
+              onPress={() => setSelectedPastPlayers(
+                selectedPastPlayers.length === series?.pastPlayers.length ? [] : (series?.pastPlayers || []).map((p: any) => p.id)
+              )}
+            >
+              <Text style={styles.selectAllText}>
+                {selectedPastPlayers.length === series?.pastPlayers.length ? 'Select none' : 'Select all'}
+              </Text>
+            </TouchableOpacity>
+            <ScrollView style={{ maxHeight: 300, marginBottom: 16 }}>
+              {(series?.pastPlayers || []).map((player: any) => {
+                const isSelected = selectedPastPlayers.includes(player.id);
+                return (
+                  <TouchableOpacity
+                    key={player.id}
+                    style={[styles.playerSelectRow, isSelected && styles.playerSelectRowSelected]}
+                    onPress={() => setSelectedPastPlayers(prev =>
+                      prev.includes(player.id) ? prev.filter(id => id !== player.id) : [...prev, player.id]
+                    )}
+                    activeOpacity={0.7}
+                  >
+                    <View style={[styles.playerSelectCheck, isSelected && styles.playerSelectCheckSelected]}>
+                      {isSelected && <Text style={styles.playerSelectCheckMark}>✓</Text>}
+                    </View>
+                    <Text style={[styles.playerSelectName, isSelected && styles.playerSelectNameSelected]}>
+                      {player.username}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+            {!!pastPlayersError && <Text style={[styles.endError, { marginBottom: 12 }]}>{pastPlayersError}</Text>}
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={styles.modalCancelButton} onPress={closePastPlayersModal}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalAddButton, (selectedPastPlayers.length === 0 || isAddingPlayers) && styles.disabledButton]}
+                onPress={addPastPlayers}
+                disabled={selectedPastPlayers.length === 0 || isAddingPlayers}
+              >
+                <Text style={styles.modalAddText}>
+                  {isAddingPlayers ? 'Adding...' : `Add ${selectedPastPlayers.length || ''}`.trim()}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -1307,6 +1564,35 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Add Course</Text>
+
+            {tournament && (series?.pastCourses.length || 0) > 0 && (
+              <>
+                <Text style={styles.pastCoursesLabel}>FROM PREVIOUS SEASONS</Text>
+                <ScrollView style={{ maxHeight: 220, marginBottom: 8 }}>
+                  {(series?.pastCourses || []).map((pastCourse: any) => (
+                    <TouchableOpacity
+                      key={`${pastCourse.tournamentId}-${pastCourse.courseId}`}
+                      style={styles.pastCourseRow}
+                      onPress={() => copyPastCourse(pastCourse)}
+                      disabled={!!copyingCourseId}
+                      activeOpacity={0.7}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.pastCourseName}>{pastCourse.name}</Text>
+                        <Text style={styles.pastCourseMeta}>
+                          {pastCourse.tournamentName} · Par {pastCourse.totalPar ?? '-'}
+                        </Text>
+                      </View>
+                      <Text style={styles.pastCourseAction}>
+                        {copyingCourseId === pastCourse.courseId ? 'Adding...' : '+ Add'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+                {!!copyCourseError && <Text style={[styles.endError, { marginBottom: 8 }]}>{copyCourseError}</Text>}
+                <Text style={styles.pastCoursesLabel}>OR A NEW COURSE</Text>
+              </>
+            )}
             <Text style={styles.modalSubtitle}>Enter the course scorecard URL</Text>
 
             <TextInput
@@ -1411,6 +1697,31 @@ const styles = StyleSheet.create({
   },
   completedBadgeText: {
     color: '#ffffff',
+  },
+  seasonRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 14,
+  },
+  seasonChip: {
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+  },
+  seasonChipCurrent: {
+    backgroundColor: '#ffffff',
+    borderColor: '#ffffff',
+  },
+  seasonChipText: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 12,
+  },
+  seasonChipTextCurrent: {
+    color: '#062612',
+    fontWeight: '600',
   },
 
   // Sections
@@ -1935,6 +2246,49 @@ const styles = StyleSheet.create({
     color: 'white',
     fontSize: 14,
     fontWeight: '600',
+  },
+
+  // Previous seasons (add course + add players modals)
+  pastCoursesLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#2d9e5f',
+    letterSpacing: 2,
+    marginBottom: 8,
+    marginTop: 8,
+  },
+  pastCourseRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f0f0',
+  },
+  pastCourseName: {
+    fontSize: 14,
+    color: '#1a2e1b',
+    fontWeight: '500',
+  },
+  pastCourseMeta: {
+    fontSize: 11,
+    color: '#aaa',
+    marginTop: 2,
+  },
+  pastCourseAction: {
+    fontSize: 13,
+    color: '#2d9e5f',
+    fontWeight: '500',
+    paddingLeft: 12,
+  },
+  selectAllButton: {
+    alignSelf: 'flex-end',
+    marginBottom: 4,
+  },
+  selectAllText: {
+    fontSize: 12,
+    color: '#2d9e5f',
+    fontWeight: '500',
   },
 
   // Edit course modal table

@@ -120,15 +120,16 @@ export default function LoginScreen({ navigation, onLogin }: Props) {
   const [password, setPassword] = useState('');
   const [handicapIndex, setHandicapIndex] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [btnHovered, setBtnHovered] = useState(false);
   const [providers, setProviders] = useState<SocialProviders | null>(null);
   const [googleWidth, setGoogleWidth] = useState(0);
   const [socialError, setSocialError] = useState('');
   // Set after a first-time Google/Apple sign-in, while the user creates or links an account
   const [pendingSocial, setPendingSocial] = useState<{ provider: SocialProvider; idToken: string; suggestedUsername: string } | null>(null);
-  const [accountMode, setAccountMode] = useState<'create' | 'link'>('create');
+  // null until the user says whether they've played before
+  const [accountMode, setAccountMode] = useState<'create' | 'link' | null>(null);
 
-  // Social sign-in is web-only for now; buttons only show for providers configured on the backend
+  // On web, sign-in is Google/Apple only (buttons for the providers configured on the backend).
+  // Native apps keep username/password until native Google/Apple sign-in exists.
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     fetch(API_ENDPOINTS.authProviders)
@@ -137,7 +138,7 @@ export default function LoginScreen({ navigation, onLogin }: Props) {
         setProviders(data);
         if (data.apple) prepareApple(data.apple.clientId, data.apple.redirectURI).catch(() => {});
       })
-      .catch(() => {});
+      .catch(() => setSocialError('Sign-in is unavailable right now. Please refresh to try again.'));
   }, []);
 
   // Google renders its own button into the container, so redo it whenever the container remounts
@@ -209,8 +210,7 @@ export default function LoginScreen({ navigation, onLogin }: Props) {
         onLogin(data.user, data.sessionToken);
       } else if (data.needsAccount) {
         setPendingSocial({ provider: body.provider, idToken: body.idToken, suggestedUsername: data.suggestedUsername });
-        setAccountMode('create');
-        setUsername(data.suggestedUsername);
+        setAccountMode(null);
         setPassword('');
         setHandicapIndex('');
       } else {
@@ -245,10 +245,9 @@ export default function LoginScreen({ navigation, onLogin }: Props) {
     });
   };
 
-  const switchAccountMode = () => {
-    const next = accountMode === 'create' ? 'link' : 'create';
-    setAccountMode(next);
-    setUsername(next === 'create' ? pendingSocial?.suggestedUsername || '' : '');
+  const chooseAccountMode = (mode: 'create' | 'link' | null) => {
+    setAccountMode(mode);
+    setUsername(mode === 'create' ? pendingSocial?.suggestedUsername || '' : '');
     setPassword('');
     setSocialError('');
   };
@@ -271,16 +270,7 @@ export default function LoginScreen({ navigation, onLogin }: Props) {
 
   const canSubmit = !!(username.trim() && password.trim() && !isLoading);
   const canCompleteSocial = !!(username.trim() && (accountMode === 'create' || password) && !isLoading);
-
-  // Button glow on hover
-  const buttonStyle: any[] = [
-    styles.button,
-    !canSubmit && styles.buttonDisabled,
-    Platform.OS === 'web' && btnHovered && canSubmit && {
-      backgroundColor: '#34c26a',
-      boxShadow: '0 0 20px rgba(45,158,95,0.5)',
-    },
-  ];
+  const providerName = pendingSocial?.provider === 'google' ? 'Google' : 'Apple';
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -310,15 +300,34 @@ export default function LoginScreen({ navigation, onLogin }: Props) {
             } : {}) as any,
           ]}
         >
-          {pendingSocial ? (
+          {pendingSocial && !accountMode ? (
+            <>
+              <Text style={styles.socialStepTitle}>{providerName} account verified</Text>
+              <Text style={styles.socialStepText}>
+                Have you played on Caddie before with a username and password?
+              </Text>
+
+              <TouchableOpacity style={[styles.button, { marginBottom: 12 }]} onPress={() => chooseAccountMode('link')} activeOpacity={0.85}>
+                <Text style={styles.buttonText}>Yes, link my old account</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.secondaryButton} onPress={() => chooseAccountMode('create')} activeOpacity={0.85}>
+                <Text style={styles.secondaryButtonText}>No, I'm new to Caddie</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.toggleButton} onPress={cancelSocial}>
+                <Text style={styles.toggleText}>Cancel</Text>
+              </TouchableOpacity>
+            </>
+          ) : pendingSocial ? (
             <>
               <Text style={styles.socialStepTitle}>
-                {pendingSocial.provider === 'google' ? 'Google' : 'Apple'} account verified
+                {accountMode === 'create' ? 'Create your account' : 'Link your old account'}
               </Text>
               <Text style={styles.socialStepText}>
                 {accountMode === 'create'
                   ? 'Choose a username for your new Caddie account.'
-                  : 'Sign in to your existing Caddie account to link it. You can then sign in either way.'}
+                  : `Enter the username and password you used before. Your tournaments and scores stay with it, and from now on ${providerName} signs you in.`}
               </Text>
 
               <MinimalInput
@@ -356,15 +365,34 @@ export default function LoginScreen({ navigation, onLogin }: Props) {
                 </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.toggleButton} onPress={switchAccountMode}>
-                <Text style={styles.toggleText}>
-                  {accountMode === 'create' ? 'Already have a Caddie account? Link it' : 'New to Caddie? Create an account'}
-                </Text>
+              <TouchableOpacity style={styles.toggleButton} onPress={() => chooseAccountMode(null)}>
+                <Text style={styles.toggleText}>← Back</Text>
               </TouchableOpacity>
+            </>
+          ) : Platform.OS === 'web' ? (
+            <>
+              <Text style={styles.socialStepText}>Sign in with your Google or Apple account</Text>
 
-              <TouchableOpacity style={[styles.toggleButton, { marginTop: 14 }]} onPress={cancelSocial}>
-                <Text style={styles.toggleText}>Cancel</Text>
-              </TouchableOpacity>
+              {providers?.google && (
+                <View
+                  nativeID="google-signin-button"
+                  style={styles.googleButton}
+                  onLayout={e => setGoogleWidth(e.nativeEvent.layout.width)}
+                />
+              )}
+
+              {providers?.apple && (
+                <TouchableOpacity style={styles.appleButton} onPress={handleAppleSignIn} activeOpacity={0.85}>
+                  <Image source={{ uri: APPLE_LOGO_URI }} style={styles.appleLogo} />
+                  <Text style={styles.appleButtonText}>Continue with Apple</Text>
+                </TouchableOpacity>
+              )}
+
+              {!providers && !socialError && <Text style={[styles.toggleText, { textAlign: 'center' }]}>Loading...</Text>}
+              {providers && !providers.google && !providers.apple && (
+                <Text style={styles.errorText}>Sign-in is unavailable right now. Please try again later.</Text>
+              )}
+              {!!socialError && <Text style={[styles.errorText, { marginTop: 14, marginBottom: 0 }]}>{socialError}</Text>}
             </>
           ) : (
           <>
@@ -391,44 +419,15 @@ export default function LoginScreen({ navigation, onLogin }: Props) {
           )}
 
           <TouchableOpacity
-            style={buttonStyle}
+            style={[styles.button, !canSubmit && styles.buttonDisabled]}
             onPress={handleSubmit}
             disabled={!canSubmit}
             activeOpacity={0.85}
-            onMouseEnter={() => setBtnHovered(true)}
-            onMouseLeave={() => setBtnHovered(false)}
           >
             <Text style={styles.buttonText}>
               {isLoading ? 'Elevating your game...' : (isLogin ? 'Sign In' : 'Create Account')}
             </Text>
           </TouchableOpacity>
-
-          {Platform.OS === 'web' && (providers?.google || providers?.apple) && (
-            <View style={styles.social}>
-              <View style={styles.dividerRow}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>OR</Text>
-                <View style={styles.dividerLine} />
-              </View>
-
-              {providers?.google && (
-                <View
-                  nativeID="google-signin-button"
-                  style={styles.googleButton}
-                  onLayout={e => setGoogleWidth(e.nativeEvent.layout.width)}
-                />
-              )}
-
-              {providers?.apple && (
-                <TouchableOpacity style={styles.appleButton} onPress={handleAppleSignIn} activeOpacity={0.85}>
-                  <Image source={{ uri: APPLE_LOGO_URI }} style={styles.appleLogo} />
-                  <Text style={styles.appleButtonText}>Continue with Apple</Text>
-                </TouchableOpacity>
-              )}
-
-              {!!socialError && <Text style={[styles.errorText, { marginTop: 14, marginBottom: 0 }]}>{socialError}</Text>}
-            </View>
-          )}
 
           <TouchableOpacity style={styles.toggleButton} onPress={toggleMode}>
             <Text style={styles.toggleText}>
@@ -524,27 +523,22 @@ const styles = StyleSheet.create({
     fontWeight: '400',
   },
 
-  // ── Social sign-in ──
-  social: {
+  secondaryButton: {
+    paddingVertical: 15,
+    borderRadius: 4,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
     marginBottom: 24,
   },
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 20,
+  secondaryButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '500',
+    letterSpacing: 0.5,
   },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-  },
-  dividerText: {
-    color: 'rgba(255,255,255,0.3)',
-    fontSize: 10,
-    fontWeight: '600',
-    letterSpacing: 2,
-    marginHorizontal: 12,
-  },
+
+  // ── Social sign-in ──
   googleButton: {
     minHeight: 40,
     alignItems: 'center',

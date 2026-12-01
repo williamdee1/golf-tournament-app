@@ -187,7 +187,8 @@ export default function App() {
       case 'CreateTournament':
         return <CreateTournament navigation={navigation} />;
       case 'TournamentDetail':
-        return <TournamentDetail navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
+        // Keyed so moving between seasons of a tournament starts the screen afresh
+        return <TournamentDetail key={(screenParams as any).tournamentId} navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
       case 'CourseScorecard':
         return <CourseScorecard navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
       case 'GroupScorecard':
@@ -199,7 +200,7 @@ export default function App() {
       case 'login':
         return <LoginScreen navigation={navigation} onLogin={handleLogin} />;
       default:
-        return <HomeScreen navigation={navigation} user={user} sessionToken={sessionToken} onLogout={handleLogout} />;
+        return <HomeScreen navigation={navigation} user={user} sessionToken={sessionToken} onLogout={handleLogout} onSwitchAccount={handleLogin} />;
     }
   };
 

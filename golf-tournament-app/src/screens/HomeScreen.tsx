@@ -8,6 +8,7 @@ type Props = {
   user: any;
   sessionToken: string;
   onLogout: () => void;
+  onSwitchAccount: (user: any, sessionToken: string) => void;
 };
 
 type Tournament = {
@@ -20,13 +21,19 @@ type Tournament = {
   createdBy?: string;
 };
 
-export default function HomeScreen({ navigation, user, sessionToken, onLogout }: Props) {
+export default function HomeScreen({ navigation, user, sessionToken, onLogout, onSwitchAccount }: Props) {
   const [createdTournaments, setCreatedTournaments] = useState<Tournament[]>([]);
   const [joinedTournaments, setJoinedTournaments] = useState<Tournament[]>([]);
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [tournamentId, setTournamentId] = useState('');
-  const [isLoadingTournaments, setIsLoadingTournaments] = useState(false);
+  // Starts true so the empty-account prompt doesn't flash before the first load
+  const [isLoadingTournaments, setIsLoadingTournaments] = useState(true);
   const [isJoining, setIsJoining] = useState(false);
+  const [showLinkModal, setShowLinkModal] = useState(false);
+  const [linkUsername, setLinkUsername] = useState('');
+  const [linkPassword, setLinkPassword] = useState('');
+  const [isLinking, setIsLinking] = useState(false);
+  const [linkError, setLinkError] = useState('');
 
   useEffect(() => {
     if (user && sessionToken) {
@@ -77,6 +84,37 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout }:
       Alert.alert('Error', 'Failed to join tournament. Please try again.');
     } finally {
       setIsJoining(false);
+    }
+  };
+
+  const closeLinkModal = () => {
+    setShowLinkModal(false);
+    setLinkUsername('');
+    setLinkPassword('');
+    setLinkError('');
+  };
+
+  // Moves this Google/Apple sign-in onto an old username/password account and switches to it
+  const linkExistingAccount = async () => {
+    setIsLinking(true);
+    setLinkError('');
+    try {
+      const response = await fetch(API_ENDPOINTS.linkExistingAccount, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: linkUsername.trim(), password: linkPassword }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        closeLinkModal();
+        onSwitchAccount(data.user, data.sessionToken);
+      } else {
+        setLinkError(data.error || 'Failed to link account');
+      }
+    } catch (error) {
+      setLinkError('Failed to connect to server. Please try again.');
+    } finally {
+      setIsLinking(false);
     }
   };
 
@@ -168,6 +206,14 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout }:
         </TouchableOpacity>
       </View>
 
+      {/* Shown on an empty account, e.g. a new Google/Apple login made instead of linking an old account */}
+      {!isLoadingTournaments && createdTournaments.length === 0 && joinedTournaments.length === 0 && (
+        <TouchableOpacity style={styles.linkPrompt} onPress={() => setShowLinkModal(true)} activeOpacity={0.8}>
+          <Text style={styles.linkPromptTitle}>Played before with a username and password?</Text>
+          <Text style={styles.linkPromptAction}>Link your old account →</Text>
+        </TouchableOpacity>
+      )}
+
       {/* My Tournaments */}
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
@@ -225,6 +271,50 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout }:
                 disabled={!tournamentId.trim() || isJoining}
               >
                 <Text style={styles.modalJoinText}>{isJoining ? 'Joining...' : 'Join'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Link Old Account Modal */}
+      <Modal visible={showLinkModal} animationType="slide" transparent onRequestClose={closeLinkModal}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Link Your Old Account</Text>
+            <Text style={styles.modalSubtitle}>
+              Enter the username and password you used before. From now on this sign-in opens that account, with all
+              its tournaments and scores, and this new empty account ({user?.username}) is removed.
+            </Text>
+            <TextInput
+              style={styles.linkInput}
+              placeholder="Username"
+              placeholderTextColor="#aaa"
+              value={linkUsername}
+              onChangeText={setLinkUsername}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <TextInput
+              style={styles.linkInput}
+              placeholder="Password"
+              placeholderTextColor="#aaa"
+              value={linkPassword}
+              onChangeText={setLinkPassword}
+              secureTextEntry
+              onSubmitEditing={linkExistingAccount}
+            />
+            {!!linkError && <Text style={styles.linkError}>{linkError}</Text>}
+            <View style={[styles.modalActions, { marginTop: 8 }]}>
+              <TouchableOpacity style={styles.modalCancelButton} onPress={closeLinkModal}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalJoinButton, (!linkUsername.trim() || !linkPassword || isLinking) && styles.disabledButton]}
+                onPress={linkExistingAccount}
+                disabled={!linkUsername.trim() || !linkPassword || isLinking}
+              >
+                <Text style={styles.modalJoinText}>{isLinking ? 'Linking...' : 'Link'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -312,6 +402,43 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     letterSpacing: 0.5,
+  },
+
+  // Link old account
+  linkPrompt: {
+    marginHorizontal: 16,
+    marginTop: 16,
+    padding: 16,
+    backgroundColor: '#ffffff',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(45,158,95,0.35)',
+  },
+  linkPromptTitle: {
+    fontSize: 14,
+    color: '#1a1a1a',
+    marginBottom: 4,
+  },
+  linkPromptAction: {
+    fontSize: 13,
+    color: '#2d9e5f',
+    fontWeight: '600',
+  },
+  linkInput: {
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+    borderRadius: 6,
+    padding: 14,
+    fontSize: 15,
+    marginBottom: 12,
+    backgroundColor: '#fafafa',
+    color: '#1a1a1a',
+  },
+  linkError: {
+    color: '#c62828',
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 8,
   },
 
   // Sections

@@ -141,6 +141,75 @@ const buildTournamentSummary = (tournament) => {
   };
 };
 
+const newPlayerEntry = (user, isCreator) => ({
+  id: user.id,
+  username: user.username,
+  email: user.email,
+  handicapIndex: user.handicapIndex,
+  joinedAt: new Date().toISOString(),
+  isCreator
+});
+
+// A new tournament with its creator as the only player
+const buildTournament = (user, name, fields = {}) => ({
+  id: generateTournamentId(),
+  name,
+  courses: [],
+  createdBy: user.id,
+  createdByName: user.username,
+  createdAt: new Date().toISOString(),
+  status: 'active',
+  players: [newPlayerEntry(user, true)],
+  scores: {},
+  handicaps: {}, // Store course handicaps per player per course
+  courseSettings: {}, // Store tee selections per course
+  scorecards: [], // Group scorecards for on-course scoring
+  ...fields
+});
+
+const addToUserTournaments = (userId, tournamentId, role) => {
+  const user = authRouter.users.find(u => u.id === userId);
+  if (user) {
+    user.tournaments.push({ id: tournamentId, role, joinedAt: new Date().toISOString() });
+  }
+};
+
+// Seasons of the same tournament share a seriesId (the first season's id), set when it's renewed
+const seriesKeyOf = (tournament) => tournament.seriesId || tournament.id;
+
+const getSeasons = (tournament) => {
+  const key = seriesKeyOf(tournament);
+  return tournaments
+    .filter(t => seriesKeyOf(t) === key)
+    .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+};
+
+const getOtherSeasons = (tournament) => getSeasons(tournament).filter(t => t.id !== tournament.id);
+
+// Players from the tournament's other seasons who aren't in it yet (only accounts that still exist)
+const getPastPlayers = (tournament) => {
+  const currentIds = new Set(tournament.players.map(p => p.id));
+  const pastIds = new Set(getOtherSeasons(tournament).flatMap(t => t.players.map(p => p.id)));
+  return authRouter.users
+    .filter(u => pastIds.has(u.id) && !currentIds.has(u.id))
+    .sort((a, b) => a.username.localeCompare(b.username));
+};
+
+// Courses from the tournament's other seasons that it doesn't have yet. A course played in
+// several seasons is listed once, from its latest season (which has any par/SI corrections).
+const getPastCourses = (tournament) => {
+  const courseKey = (course) => `${course.name}|${course.location}`.toLowerCase();
+  const seen = new Set((tournament.courses || []).map(courseKey));
+  return getOtherSeasons(tournament)
+    .reverse()
+    .flatMap(season => (season.courses || []).map(course => ({ season, course })))
+    .filter(({ course }) => {
+      if (seen.has(courseKey(course))) return false;
+      seen.add(courseKey(course));
+      return true;
+    });
+};
+
 // Create new tournament
 router.post('/', authRouter.authenticateUser, (req, res) => {
   try {
@@ -153,40 +222,13 @@ router.post('/', authRouter.authenticateUser, (req, res) => {
       });
     }
 
-    const tournamentId = generateTournamentId();
-    const newTournament = {
-      id: tournamentId,
-      name: name.trim(),
-      courses: Array.isArray(courses) ? courses.filter(c => c && typeof c === 'object').map(sanitizeCourse) : [],
-      createdBy: user.id,
-      createdByName: user.username,
-      createdAt: new Date().toISOString(),
-      status: 'active',
-      players: [{
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        handicapIndex: user.handicapIndex,
-        joinedAt: new Date().toISOString(),
-        isCreator: true
-      }],
-      scores: {},
-      handicaps: {}, // Store course handicaps per player per course
-      courseSettings: {}, // Store tee selections per course
-      scorecards: [] // Group scorecards for on-course scoring
-    };
+    const newTournament = buildTournament(user, name.trim(), {
+      courses: Array.isArray(courses) ? courses.filter(c => c && typeof c === 'object').map(sanitizeCourse) : []
+    });
+    const tournamentId = newTournament.id;
 
     tournaments.push(newTournament);
-
-    // Add tournament to user's created tournaments
-    const userIndex = authRouter.users.findIndex(u => u.id === user.id);
-    if (userIndex !== -1) {
-      authRouter.users[userIndex].tournaments.push({
-        id: tournamentId,
-        role: 'creator',
-        joinedAt: new Date().toISOString()
-      });
-    }
+    addToUserTournaments(user.id, tournamentId, 'creator');
 
     saveTournaments();
     authRouter.saveUsers();
@@ -333,27 +375,8 @@ router.post('/:id/join', authRouter.authenticateUser, (req, res) => {
       });
     }
 
-    // Add user to tournament
-    const newPlayer = {
-      id: user.id,
-      username: user.username,
-      email: user.email,
-      handicapIndex: user.handicapIndex,
-      joinedAt: new Date().toISOString(),
-      isCreator: false
-    };
-
-    tournaments[tournamentIndex].players.push(newPlayer);
-
-    // Add tournament to user's joined tournaments
-    const userIndex = authRouter.users.findIndex(u => u.id === user.id);
-    if (userIndex !== -1) {
-      authRouter.users[userIndex].tournaments.push({
-        id: tournament.id,
-        role: 'player',
-        joinedAt: new Date().toISOString()
-      });
-    }
+    tournaments[tournamentIndex].players.push(newPlayerEntry(user, false));
+    addToUserTournaments(user.id, tournament.id, 'player');
 
     saveTournaments();
     authRouter.saveUsers();
@@ -658,6 +681,157 @@ router.post('/:id/end', authRouter.authenticateUser, async (req, res) => {
   } catch (error) {
     console.error('❌ End tournament error:', error);
     res.status(500).json({ error: 'Failed to end tournament', message: error.message });
+  }
+});
+
+// All seasons of this tournament, plus the players and courses from its other seasons that can be re-added
+router.get('/:id/series', authRouter.authenticateUser, (req, res) => {
+  try {
+    const tournament = tournaments.find(t => t.id === req.params.id);
+    if (!tournament) {
+      return res.status(404).json({ error: 'Tournament not found' });
+    }
+    if (!tournament.players.some(p => p.id === req.user.id)) {
+      return res.status(403).json({ error: 'You are not part of this tournament' });
+    }
+
+    res.json({
+      success: true,
+      seasons: getSeasons(tournament).map(t => ({ id: t.id, name: t.name, status: t.status, createdAt: t.createdAt })),
+      pastPlayers: getPastPlayers(tournament).map(u => ({ id: u.id, username: u.username })),
+      pastCourses: getPastCourses(tournament).map(({ season, course }) => ({
+        tournamentId: season.id,
+        tournamentName: season.name,
+        courseId: course.id,
+        name: course.name,
+        location: course.location,
+        totalPar: course.totalPar
+      }))
+    });
+
+  } catch (error) {
+    console.error('❌ Get series error:', error);
+    res.status(500).json({ error: 'Failed to get seasons', message: error.message });
+  }
+});
+
+// Start the next season of a completed tournament (creator only). It starts with just the creator;
+// players and courses from earlier seasons can then be re-added.
+router.post('/:id/renew', authRouter.authenticateUser, (req, res) => {
+  try {
+    const { name } = req.body;
+    const user = req.user;
+
+    const tournament = tournaments.find(t => t.id === req.params.id);
+    if (!tournament) {
+      return res.status(404).json({ error: 'Tournament not found' });
+    }
+    if (tournament.createdBy !== user.id) {
+      return res.status(403).json({ error: 'Only the tournament creator can renew this tournament' });
+    }
+    if (tournament.status !== 'completed') {
+      return res.status(400).json({ error: 'End the tournament before renewing it' });
+    }
+    const seasons = getSeasons(tournament);
+    if (seasons[seasons.length - 1].id !== tournament.id) {
+      return res.status(409).json({ error: 'This tournament has already been renewed' });
+    }
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Tournament name is required' });
+    }
+
+    tournament.seriesId = seriesKeyOf(tournament);
+    const newTournament = buildTournament(user, name.trim(), { seriesId: tournament.seriesId });
+
+    tournaments.push(newTournament);
+    addToUserTournaments(user.id, newTournament.id, 'creator');
+
+    saveTournaments();
+    authRouter.saveUsers();
+
+    console.log(`🔁 Tournament renewed: ${tournament.name} (ID: ${tournament.id}) → ${newTournament.name} (ID: ${newTournament.id}) by ${user.username}`);
+
+    res.json({ success: true, tournament: newTournament });
+
+  } catch (error) {
+    console.error('❌ Renew tournament error:', error);
+    res.status(500).json({ error: 'Failed to renew tournament', message: error.message });
+  }
+});
+
+// Re-add players from the tournament's other seasons (creator only)
+router.post('/:id/players', authRouter.authenticateUser, (req, res) => {
+  try {
+    const { playerIds } = req.body;
+
+    const tournament = tournaments.find(t => t.id === req.params.id);
+    if (!tournament) {
+      return res.status(404).json({ error: 'Tournament not found' });
+    }
+    if (tournament.createdBy !== req.user.id) {
+      return res.status(403).json({ error: 'Only the tournament creator can add players' });
+    }
+
+    const toAdd = Array.isArray(playerIds) ? getPastPlayers(tournament).filter(u => playerIds.includes(u.id)) : [];
+    if (toAdd.length === 0) {
+      return res.status(400).json({ error: 'Choose at least one player from a previous season' });
+    }
+
+    toAdd.forEach(player => {
+      tournament.players.push(newPlayerEntry(player, false));
+      addToUserTournaments(player.id, tournament.id, 'player');
+    });
+
+    saveTournaments();
+    authRouter.saveUsers();
+
+    console.log(`✅ ${toAdd.map(p => p.username).join(', ')} added to tournament: ${tournament.name} (ID: ${tournament.id}) by ${req.user.username}`);
+
+    res.json({ success: true, tournament });
+
+  } catch (error) {
+    console.error('❌ Add players error:', error);
+    res.status(500).json({ error: 'Failed to add players', message: error.message });
+  }
+});
+
+// Add a course from another season of this tournament, keeping its par/SI and tee selection
+router.post('/:id/courses/copy', authRouter.authenticateUser, (req, res) => {
+  try {
+    const { tournamentId: sourceTournamentId, courseId } = req.body;
+    const user = req.user;
+
+    const tournament = tournaments.find(t => t.id === req.params.id);
+    if (!tournament) {
+      return res.status(404).json({ error: 'Tournament not found' });
+    }
+    if (!tournament.players.some(p => p.id === user.id)) {
+      return res.status(403).json({ error: 'You are not part of this tournament' });
+    }
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
+
+    const source = getOtherSeasons(tournament).find(t => t.id === sourceTournamentId);
+    const sourceCourse = source && findCourse(source, courseId);
+    if (!sourceCourse) {
+      return res.status(404).json({ error: 'Course not found in a previous season' });
+    }
+
+    const newCourse = sanitizeCourse(sourceCourse);
+    tournament.courses.push(newCourse);
+    const sourceTee = source.courseSettings?.[sourceCourse.id];
+    if (sourceTee) {
+      if (!tournament.courseSettings) tournament.courseSettings = {};
+      tournament.courseSettings[newCourse.id] = { ...sourceTee };
+    }
+    saveTournaments();
+
+    console.log(`✅ Course "${newCourse.name}" copied from ${source.name} to tournament: ${tournament.name} (ID: ${tournament.id}) by ${user.username}`);
+
+    res.json({ success: true, tournament });
+
+  } catch (error) {
+    console.error('❌ Copy course error:', error);
+    res.status(500).json({ error: 'Failed to add course', message: error.message });
   }
 });
 

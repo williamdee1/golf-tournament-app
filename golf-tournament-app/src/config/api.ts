@@ -29,6 +29,7 @@ export const API_ENDPOINTS = {
   register: `${API_BASE_URL}/api/auth/register`,
   authProviders: `${API_BASE_URL}/api/auth/providers`,
   socialLogin: `${API_BASE_URL}/api/auth/social`,
+  linkExistingAccount: `${API_BASE_URL}/api/auth/link-existing`,
 
   // Tournaments
   tournaments: `${API_BASE_URL}/api/tournaments`,
@@ -39,9 +40,13 @@ export const API_ENDPOINTS = {
   deleteTournament: (id: string) => `${API_BASE_URL}/api/tournaments/${id}`,
   reorderCourses: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/reorder-courses`,
   endTournament: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/end`,
+  tournamentSeries: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/series`,
+  renewTournament: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/renew`,
+  addPastPlayers: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/players`,
 
-  // Courses  
+  // Courses
   addCourse: (tournamentId: string) => `${API_BASE_URL}/api/tournaments/${tournamentId}/courses`,
+  copyCourse: (tournamentId: string) => `${API_BASE_URL}/api/tournaments/${tournamentId}/courses/copy`,
   removeCourse: (tournamentId: string, courseId: string) => `${API_BASE_URL}/api/tournaments/${tournamentId}/courses/${courseId}`,
   updateCourse: (tournamentId: string, courseId: string) => `${API_BASE_URL}/api/tournaments/${tournamentId}/courses/${courseId}`,
   setTee: (tournamentId: string, courseId: string) => `${API_BASE_URL}/api/tournaments/${tournamentId}/courses/${courseId}/tee`,

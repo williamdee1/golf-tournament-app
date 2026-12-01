@@ -380,6 +380,71 @@ const authenticateUser = (req, res, next) => {
   next();
 };
 
+// For someone who signed in with Google/Apple and created a new account instead of choosing
+// "Link it": moves this sign-in onto their old username/password account, deletes the new
+// account and switches the session over. Only an account that isn't in any tournament can be
+// merged away, so no scores are lost.
+router.post('/link-existing', authenticateUser, (req, res) => {
+  try {
+    const { username, password } = req.body;
+    const current = req.user;
+
+    const providers = Object.keys(current.authProviders || {});
+    if (providers.length === 0) {
+      return res.status(400).json({ error: 'Sign in with Google or Apple first, then link your old account' });
+    }
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password are required' });
+    }
+    const target = users.find(u => u.username.toLowerCase() === username.trim().toLowerCase());
+    if (!target || target.password !== password) {
+      return res.status(401).json({ error: 'Invalid username or password' });
+    }
+    if (target.id === current.id) {
+      return res.status(400).json({ error: 'You are already signed in to that account' });
+    }
+    if ((current.tournaments || []).length > 0) {
+      return res.status(409).json({ error: 'This login is already in a tournament. Delete or leave its tournaments first, then try again.' });
+    }
+    const clash = providers.find(provider => target.authProviders?.[provider]);
+    if (clash) {
+      return res.status(409).json({ error: `That account is already linked to a different ${socialProviders[clash].label} account` });
+    }
+
+    target.authProviders = { ...target.authProviders, ...current.authProviders };
+    users.splice(users.indexOf(current), 1);
+    for (const token of Object.keys(sessions)) {
+      if (sessions[token].userId === current.id) delete sessions[token];
+    }
+    saveUsers();
+
+    const sessionToken = generateSessionToken();
+    sessions[sessionToken] = {
+      userId: target.id,
+      createdAt: new Date().toISOString()
+    };
+
+    console.log(`🔗 ${providers.join(', ')} sign-in moved from ${current.username} to ${target.username}; ${current.username} removed`);
+
+    res.json({
+      success: true,
+      user: {
+        id: target.id,
+        username: target.username,
+        handicapIndex: target.handicapIndex
+      },
+      sessionToken
+    });
+
+  } catch (error) {
+    console.error('❌ Link existing account error:', error);
+    res.status(500).json({
+      error: 'Failed to link account',
+      message: error.message
+    });
+  }
+});
+
 // Export for use in other routes
 router.authenticateUser = authenticateUser;
 router.users = users;
