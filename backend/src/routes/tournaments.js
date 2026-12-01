@@ -149,10 +149,11 @@ const updateUserInTournaments = (user) => {
 const buildTournamentSummary = (tournament) => {
   const courses = tournament.courses || [];
 
+  const format = scoring.formatOf(tournament);
   const standings = scoring.playerStandings(tournament).map(s => ({
     username: s.player.username,
     rounds: s.rounds,
-    top3Avg: s.average,
+    value: s.value,
     roundsCounted: s.roundsCounted,
     totalPoints: s.totalPoints,
     birdies: s.birdies,
@@ -162,7 +163,9 @@ const buildTournamentSummary = (tournament) => {
 
   // Only finished rounds compete for best round
   const allRounds = standings.flatMap(s => s.rounds.filter(r => r && r.complete).map(r => ({ ...r, username: s.username })));
-  const bestRound = allRounds.reduce((best, r) => (!best || r.points > best.points ? r : best), null);
+  const roundResult = (r) => scoring.roundValue(r, format.scoring);
+  const isBetter = (a, b) => (format.scoring === 'stableford' ? roundResult(a) > roundResult(b) : roundResult(a) < roundResult(b));
+  const bestRound = allRounds.reduce((best, r) => (!best || isBetter(r, best) ? r : best), null);
   const mostBirdies = standings.reduce((best, s) => (!best || s.birdies > best.birdies ? s : best), null);
 
   return {
@@ -172,6 +175,7 @@ const buildTournamentSummary = (tournament) => {
       teeName: tournament.courseSettings?.[course.id]?.selectedTee?.name || course.tees?.[0]?.name || null
     })),
     standings,
+    format,
     bestRound,
     mostBirdies: mostBirdies && mostBirdies.birdies > 0 ? mostBirdies : null,
     totalEagles: standings.reduce((s, p) => s + p.eagles, 0)
@@ -303,7 +307,7 @@ router.transferTournaments = transferTournaments;
 // Create new tournament
 router.post('/', authRouter.authenticateUser, (req, res) => {
   try {
-    const { name, courses } = req.body;
+    const { name, courses, format } = req.body;
     const user = req.user;
 
     if (!name || !name.trim()) {
@@ -313,6 +317,7 @@ router.post('/', authRouter.authenticateUser, (req, res) => {
     }
 
     const newTournament = buildTournament(user, name.trim(), {
+      format: scoring.sanitizeFormat(format),
       courses: Array.isArray(courses) ? courses.filter(c => c && typeof c === 'object').map(sanitizeCourse) : []
     });
     const tournamentId = newTournament.id;
@@ -831,7 +836,7 @@ router.post('/:id/renew', authRouter.authenticateUser, (req, res) => {
     }
 
     tournament.seriesId = seriesKeyOf(tournament);
-    const newTournament = buildTournament(user, name.trim(), { seriesId: tournament.seriesId });
+    const newTournament = buildTournament(user, name.trim(), { seriesId: tournament.seriesId, format: scoring.formatOf(tournament) });
 
     tournaments.push(newTournament);
     addToUserTournaments(user.id, newTournament.id, 'creator');
@@ -1462,6 +1467,26 @@ router.get('/:id/info', (req, res) => {
       error: 'Failed to get tournament info',
       message: error.message
     });
+  }
+});
+
+// Change how the tournament is ranked (creator only). Only the leaderboards change; scores stay as they are.
+router.put('/:id/format', authRouter.authenticateUser, async (req, res) => {
+  try {
+    const tournament = tournaments.find(t => t.id === req.params.id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    if (tournament.createdBy !== req.user.id) {
+      return res.status(403).json({ error: 'Only the tournament creator can change the scoring' });
+    }
+    tournament.format = scoring.sanitizeFormat(req.body.format);
+    if (!(await saveTournaments())) {
+      return res.status(500).json({ error: 'Failed to save the scoring format' });
+    }
+    console.log(`✅ Scoring for ${tournament.name} (${tournament.id}) set to ${scoring.describeFormat(tournament.format)}`);
+    res.json({ success: true, tournament });
+  } catch (error) {
+    console.error('❌ Set format error:', error);
+    res.status(500).json({ error: 'Failed to change the scoring', message: error.message });
   }
 });
 

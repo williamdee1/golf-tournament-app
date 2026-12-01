@@ -63,6 +63,8 @@ export const API_ENDPOINTS = {
     `${API_BASE_URL}/api/tournaments/${tournamentId}/scorecards`,
   deleteScorecard: (tournamentId: string, scorecardId: string) =>
     `${API_BASE_URL}/api/tournaments/${tournamentId}/scorecards/${scorecardId}`,
+  tournamentFormat: (tournamentId: string) =>
+    `${API_BASE_URL}/api/tournaments/${tournamentId}/format`,
   updateScorecard: (tournamentId: string, scorecardId: string) =>
     `${API_BASE_URL}/api/tournaments/${tournamentId}/scorecards/${scorecardId}`,
   submitScorecard: (tournamentId: string, scorecardId: string) =>

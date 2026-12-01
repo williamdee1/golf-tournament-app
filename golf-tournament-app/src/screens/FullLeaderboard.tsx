@@ -5,7 +5,7 @@ import { ClubHeader } from '../components/ui';
 import { colors, fonts, radius } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
 import { AppNavigation, AppRoute } from '../navigation/types';
-import { playerStandings, formatAverage, formatToPar, RoundStats, TOP_ROUNDS } from '../utils/scoring';
+import { playerStandings, formatToPar, RoundStats, formatOf, formatValue, describeFormat, explainFormat, valueHeading, countedText } from '../utils/scoring';
 
 type Props = {
   navigation: AppNavigation;
@@ -49,6 +49,7 @@ export default function FullLeaderboard({ navigation, route, sessionToken }: Pro
   }, []);
 
   const courses: any[] = tournament?.courses || [];
+  const format = formatOf(tournament);
   const standings = tournament ? playerStandings(tournament, courses) : [];
 
   const openScorecard = (player: any, courseIndex: number) => {
@@ -135,23 +136,23 @@ export default function FullLeaderboard({ navigation, route, sessionToken }: Pro
             </View>
           ) : (
             <>
-              <Text style={styles.sectionLabel}>RANKINGS — TOP {TOP_ROUNDS} ROUNDS AVG</Text>
+              <Text style={styles.sectionLabel}>RANKINGS — {describeFormat(format).toUpperCase()}</Text>
               <View style={styles.card}>
                 <View style={[styles.row, styles.headerRow]}>
                   <Text style={[styles.headerText, { width: 28 }]}>#</Text>
                   <Text style={[styles.headerText, { flex: 1 }]}>Player</Text>
-                  <Text style={[styles.headerText, { width: 76, textAlign: 'center' }]}>Top {TOP_ROUNDS} Avg</Text>
+                  <Text style={[styles.headerText, { width: 76, textAlign: 'center' }]}>{valueHeading(format)}</Text>
                   <Text style={[styles.headerText, { width: 56, textAlign: 'center' }]}>Birdies</Text>
                   <Text style={[styles.headerText, { width: 56, textAlign: 'center' }]}>To Par</Text>
                 </View>
-                {standings.map(({ player, average, roundsCounted, birdies, eagles, toPar }, index) => (
+                {standings.map(({ player, value, roundsCounted, birdies, eagles, toPar }, index) => (
                   <View key={player.id} style={[styles.row, index % 2 === 1 && styles.rowAlt]}>
-                    <Text style={[styles.rankText, { width: 28 }]}>{average !== null ? index + 1 : '—'}</Text>
+                    <Text style={[styles.rankText, { width: 28 }]}>{value !== null ? index + 1 : '—'}</Text>
                     <Text style={[styles.playerText, { flex: 1 }]} numberOfLines={1}>{player.username}</Text>
                     <View style={{ width: 76, alignItems: 'center' }}>
-                      <Text style={styles.pointsText}>{formatAverage(average)}</Text>
-                      {average !== null && roundsCounted < TOP_ROUNDS && (
-                        <Text style={styles.thruText}>{roundsCounted}/{TOP_ROUNDS} rounds</Text>
+                      <Text style={styles.pointsText}>{formatValue(value, format)}</Text>
+                      {value !== null && (
+                        <Text style={styles.thruText}>{countedText(roundsCounted, format)}</Text>
                       )}
                     </View>
                     <Text style={[styles.birdieText, { width: 56, textAlign: 'center' }]}>{birdies}{eagles > 0 ? '*' : ''}</Text>
@@ -160,15 +161,24 @@ export default function FullLeaderboard({ navigation, route, sessionToken }: Pro
                 ))}
               </View>
               <Text style={styles.note}>
-                Ranked on the average Stableford points of each player's best {TOP_ROUNDS} finished rounds. Rounds still in
-                progress show "thru" and count once every hole has a score. * = an eagle or better. To Par covers every hole played.
+                {explainFormat(format)} Rounds still in progress show "thru". * = an eagle or better. To Par covers every hole played.
               </Text>
 
-              {courses.length > 0 && renderCourseTable(
+              {courses.length > 0 && format.scoring === 'stableford' && renderCourseTable(
                 'STABLEFORD POINTS PER COURSE',
                 round => (round ? String(round.points) : '-'),
                 s => (s.totalPoints > 0 ? String(s.totalPoints) : '-'),
                 'Total',
+              )}
+
+              {courses.length > 0 && format.scoring === 'net' && renderCourseTable(
+                'NET SCORE TO PAR PER COURSE',
+                round => (round ? formatToPar(round.netToPar) : '-'),
+                s => {
+                  const played = s.rounds.filter(Boolean);
+                  return played.length > 0 ? formatToPar(played.reduce((sum: number, r: RoundStats) => sum + r.netToPar, 0)) : '-';
+                },
+                'Net',
               )}
 
               {courses.length > 0 && renderCourseTable(

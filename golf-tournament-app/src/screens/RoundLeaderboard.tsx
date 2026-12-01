@@ -5,7 +5,7 @@ import { ClubHeader } from '../components/ui';
 import { colors, fonts, radius } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
 import { AppNavigation, AppRoute } from '../navigation/types';
-import { roundStats, formatToPar } from '../utils/scoring';
+import { roundStats, formatToPar, formatOf } from '../utils/scoring';
 
 type Props = {
   navigation: AppNavigation;
@@ -45,7 +45,7 @@ export default function RoundLeaderboard({ navigation, route, sessionToken }: Pr
     const stats = roundStats(course.holes || [], courseScores, courseHandicap);
     const thru = stats.holesPlayed === 0 ? '-' : stats.complete ? 'F' : String(stats.holesPlayed);
     const toParText = stats.holesPlayed === 0 ? '-' : formatToPar(stats.toPar);
-    return { name, id, pts: stats.points, holesCompleted: stats.holesPlayed, toParText, thru, isGuest, courseScores, courseHandicap };
+    return { name, id, pts: stats.points, toPar: stats.toPar, netToPar: stats.netToPar, holesCompleted: stats.holesPlayed, toParText, thru, isGuest, courseScores, courseHandicap };
   };
 
   const playerData = (tournament?.players || []).map((player: any) => {
@@ -82,12 +82,16 @@ export default function RoundLeaderboard({ navigation, route, sessionToken }: Pr
     });
   };
 
-  // Sort: started players first (by pts desc), then unstarted
+  // Ranked the way the tournament is scored: most points, or fewest strokes to par (net or gross)
+  const format = formatOf(tournament);
+  const rankValue = (entry: any) => format.scoring === 'stableford' ? -entry.pts : format.scoring === 'net' ? entry.netToPar : entry.toPar;
+
+  // Sort: started players first (best first), then unstarted
   playerData.sort((a: any, b: any) => {
     if (a.holesCompleted === 0 && b.holesCompleted === 0) return 0;
     if (a.holesCompleted === 0) return 1;
     if (b.holesCompleted === 0) return -1;
-    if (b.pts !== a.pts) return b.pts - a.pts;
+    if (rankValue(a) !== rankValue(b)) return rankValue(a) - rankValue(b);
     return b.holesCompleted - a.holesCompleted;
   });
 
@@ -117,7 +121,7 @@ export default function RoundLeaderboard({ navigation, route, sessionToken }: Pr
                 <Text style={[styles.headerText, { flex: 1 }]}>Player</Text>
                 <Text style={[styles.headerText, { width: 44, textAlign: 'center' }]}>Thru</Text>
                 <Text style={[styles.headerText, { width: 60, textAlign: 'center' }]}>To Par</Text>
-                <Text style={[styles.headerText, { width: 52, textAlign: 'center' }]}>Pts</Text>
+                <Text style={[styles.headerText, { width: 52, textAlign: 'center' }]}>{format.scoring === 'net' ? 'Net' : 'Pts'}</Text>
               </View>
 
               {playerData.length === 0 && (
@@ -151,7 +155,7 @@ export default function RoundLeaderboard({ navigation, route, sessionToken }: Pr
                     { width: 52, textAlign: 'center' },
                     entry.holesCompleted === 0 && styles.mutedText,
                   ]}>
-                    {entry.holesCompleted > 0 ? entry.pts : '-'}
+                    {entry.holesCompleted > 0 ? (format.scoring === 'net' ? formatToPar(entry.netToPar) : entry.pts) : '-'}
                   </Text>
                 </TouchableOpacity>
               ))}

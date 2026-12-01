@@ -60,7 +60,9 @@ export default function RoundCard({ holes, rows, currentHoleIndex, onHolePress }
           <View style={[styles.row, styles.parRow]}>
             <Text style={[styles.label, styles.parText]}>Par</Text>
             {nine.holes.map((hole, i) => (
-              <Text key={i} style={[styles.cell, styles.parText]}>{hole.par || '-'}</Text>
+              <View key={i} style={[styles.cell, styles.parCell]}>
+                <Text style={styles.parText}>{hole.par || '-'}</Text>
+              </View>
             ))}
             <Text style={[styles.sumCell, styles.parText]}>{parSum(nine.holes)}</Text>
           </View>
@@ -157,6 +159,9 @@ const styles = StyleSheet.create({
   },
   currentHoleText: {
     color: colors.cream,
+  },
+  parCell: {
+    minHeight: 28,
   },
   parText: {
     fontSize: 12,

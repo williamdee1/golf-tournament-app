@@ -4,7 +4,9 @@ import Text from '../components/Text';
 import { ClubHeader, Button } from '../components/ui';
 import { colors, fonts, radius } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
-import { AppNavigation, AppRoute } from '../navigation/types';
+import { AppNavigation } from '../navigation/types';
+import FormatPicker from '../components/FormatPicker';
+import { DEFAULT_FORMAT, TournamentFormat } from '../utils/scoring';
 
 type Props = {
   navigation: AppNavigation;
@@ -15,6 +17,7 @@ export default function CreateTournament({ navigation, sessionToken }: Props) {
   const [tournamentName, setTournamentName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState('');
+  const [format, setFormat] = useState<TournamentFormat>(DEFAULT_FORMAT);
 
   // The tournament is saved straight away, so courses added next are saved as they're added
   const createTournament = async () => {
@@ -26,7 +29,7 @@ export default function CreateTournament({ navigation, sessionToken }: Props) {
       const response = await fetch(API_ENDPOINTS.tournaments, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, courses: [] }),
+        body: JSON.stringify({ name, courses: [], format }),
       });
       const data = await response.json();
       if (data.success) {
@@ -51,7 +54,7 @@ export default function CreateTournament({ navigation, sessionToken }: Props) {
 
   return (
     <View style={styles.container}>
-      <ClubHeader onBack={() => navigation.goBack()} eyebrow="NEW TOURNAMENT" title="Name it" meta="You'll add courses and invite players next" />
+      <ClubHeader onBack={() => navigation.goBack()} eyebrow="NEW TOURNAMENT" title="Set it up" meta="You'll add courses and invite players next" />
 
       <ScrollView contentContainerStyle={styles.body}>
         <Text style={styles.inputLabel}>TOURNAMENT NAME</Text>
@@ -61,15 +64,16 @@ export default function CreateTournament({ navigation, sessionToken }: Props) {
           placeholderTextColor={colors.placeholder}
           value={tournamentName}
           onChangeText={setTournamentName}
-          onSubmitEditing={createTournament}
           maxLength={80}
           autoFocus
         />
 
-        {!!error && <Text style={styles.errorText}>{error}</Text>}
+        <FormatPicker value={format} onChange={setFormat} />
+        <Text style={styles.hint}>You can change this later from the tournament page.</Text>
 
-        <Button label={isCreating ? 'Creating...' : 'Create tournament'} onPress={createTournament} disabled={!canCreate} />
-        <Text style={styles.hint}>Next you'll add courses and share the code with your group.</Text>
+        {!!error && <Text style={[styles.errorText, { marginTop: 16 }]}>{error}</Text>}
+
+        <Button label={isCreating ? 'Creating...' : 'Create tournament'} onPress={createTournament} disabled={!canCreate} style={{ marginTop: 22 }} />
       </ScrollView>
     </View>
   );
@@ -83,6 +87,7 @@ const styles = StyleSheet.create({
   body: {
     padding: 20,
     paddingTop: 28,
+    paddingBottom: 40,
   },
   inputLabel: {
     fontSize: 11,
@@ -113,7 +118,6 @@ const styles = StyleSheet.create({
   hint: {
     color: colors.muted,
     fontSize: 13,
-    marginTop: 14,
-    textAlign: 'center',
+    marginTop: 8,
   },
 });

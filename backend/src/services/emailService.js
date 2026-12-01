@@ -5,6 +5,8 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
 ));
 
+const scoring = require('./scoring');
+
 const formatToPar = (toPar) => (
   toPar === null ? '-' : toPar === 0 ? 'E' : toPar > 0 ? `+${toPar}` : `${toPar}`
 );
@@ -49,8 +51,10 @@ class EmailService {
   }
 
   async sendTournamentSummaryEmail(to, tournament, summary, tournamentUrl) {
-    const { courses, standings, bestRound, mostBirdies, totalEagles } = summary;
-    const winner = standings[0] && standings[0].top3Avg !== null ? standings[0] : null;
+    const { courses, standings, bestRound, mostBirdies, totalEagles, format } = summary;
+    const winner = standings[0] && standings[0].value !== null ? standings[0] : null;
+    const isPoints = format.scoring === 'stableford';
+    const roundCount = (n) => `${n} round${n === 1 ? '' : 's'}`;
     const endedOn = new Date(tournament.endedAt || Date.now())
       .toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -63,8 +67,8 @@ class EmailService {
       <tr>
         <td style="${td} color: #999999;">${i + 1}</td>
         <td style="${tdLeft} font-weight: 600;">${escapeHtml(s.username)}</td>
-        <td style="${td} color: #064e3b; font-weight: 600;">${s.top3Avg !== null
-          ? `${s.top3Avg.toFixed(1)}${s.roundsCounted < 3 ? ` <span style="color: #999999; font-weight: 400; font-size: 12px;">(${s.roundsCounted} rd${s.roundsCounted === 1 ? '' : 's'})</span>` : ''}`
+        <td style="${td} color: #064e3b; font-weight: 600;">${s.value !== null
+          ? `${scoring.formatValue(s.value, format)}${format.bestOf && s.roundsCounted < format.bestOf ? ` <span style="color: #999999; font-weight: 400; font-size: 12px;">(${s.roundsCounted} rd${s.roundsCounted === 1 ? '' : 's'})</span>` : ''}`
           : '-'}</td>
         <td style="${td}">${s.totalPoints || '-'}</td>
         <td style="${td} color: #e64a19;">${s.birdies}</td>
@@ -81,8 +85,8 @@ class EmailService {
       </tr>`).join('');
 
     const highlights = [
-      winner && `🏆 <strong>Winner:</strong> ${escapeHtml(winner.username)} with a top-3 average of ${winner.top3Avg.toFixed(1)} pts`,
-      bestRound && `⭐ <strong>Best round:</strong> ${escapeHtml(bestRound.username)}, ${bestRound.points} pts at ${escapeHtml(bestRound.courseName)}`,
+      winner && `🏆 <strong>Winner:</strong> ${escapeHtml(winner.username)}, ${scoring.formatValue(winner.value, format)}${isPoints ? ' pts' : ''} (${format.bestOf ? `average of best ${roundCount(Math.min(format.bestOf, winner.roundsCounted))}` : roundCount(winner.roundsCounted)})`,
+      bestRound && `⭐ <strong>Best round:</strong> ${escapeHtml(bestRound.username)}, ${isPoints ? `${bestRound.points} pts` : format.scoring === 'net' ? `net ${formatToPar(bestRound.netToPar)}` : `${bestRound.gross} (${formatToPar(bestRound.toPar)})`} at ${escapeHtml(bestRound.courseName)}`,
       mostBirdies && `🐦 <strong>Most birdies:</strong> ${escapeHtml(mostBirdies.username)} (${mostBirdies.birdies})`,
       totalEagles > 0 && `🦅 <strong>Eagles or better:</strong> ${totalEagles}`
     ].filter(Boolean);
@@ -107,12 +111,12 @@ class EmailService {
             ${highlights.map(h => `<p style="margin: 6px 0; font-size: 15px;">${h}</p>`).join('')}
             ` : ''}
 
-            <div style="${sectionTitle}">FINAL STANDINGS (TOP 3 COURSE AVG)</div>
+            <div style="${sectionTitle}">FINAL STANDINGS (${escapeHtml(scoring.describeFormat(format).toUpperCase())})</div>
             <table style="width: 100%; border-collapse: collapse;">
               <tr>
                 <th style="${th}">#</th>
                 <th style="${th} text-align: left;">Player</th>
-                <th style="${th}">Top 3 Avg</th>
+                <th style="${th}">${escapeHtml(scoring.valueHeading(format))}</th>
                 <th style="${th}">Total Pts</th>
                 <th style="${th}">Birdies</th>
                 <th style="${th}">To Par</th>
@@ -130,7 +134,7 @@ class EmailService {
                 ${roundRows}
               </table>
             </div>
-            <p style="font-size: 12px; color: #999999; margin: 6px 0 0;">Stableford points, with gross score (to par) below. Top 3 Avg is the average of each player's best 3 finished rounds; unfinished rounds show how many holes were played.</p>
+            <p style="font-size: 12px; color: #999999; margin: 6px 0 0;">Stableford points, with gross score (to par) below. Only finished rounds count towards the standings; unfinished rounds show how many holes were played.</p>
 
             <div style="${sectionTitle}">COURSES</div>
             ${courses.map((c, i) => `

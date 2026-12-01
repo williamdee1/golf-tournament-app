@@ -99,6 +99,7 @@ Needs a paid Apple Developer Program membership ($99/year). Apple sign-in does *
 - [ ] Hold **+** on a player: it records a pick-up (marked *)
 - [ ] **Edit** on a group scorecard: add a guest and a side game part-way through a round. The Side game tab counts the holes already played
 - [ ] **Whole round** shows every hole for the group without scrolling sideways
+- [ ] New tournament: pick a scoring format (e.g. Net, every round). The standings show it; as creator, **Change** under the standings switches it
 - [ ] Profile (your initial, top right of the home screen): set your handicap index. Your next new scorecard on a course starts with it as your course handicap
 
 **Security clean-up**

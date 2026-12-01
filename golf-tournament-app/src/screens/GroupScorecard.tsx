@@ -9,7 +9,7 @@ import ScoreMark from '../components/ScoreMark';
 import RoundCard from '../components/RoundCard';
 import { HeaderButton, Icon } from '../components/ui';
 import { confirmAction } from '../utils/notify';
-import { holeNumberOf, isScored, pickupScore, roundStats, scoreLook, stablefordPoints, strokesReceived } from '../utils/scoring';
+import { holeNumberOf, isScored, pickupScore, roundStats, scoreLook, stablefordPoints, strokesReceived, formatOf, formatToPar, TournamentFormat, DEFAULT_FORMAT } from '../utils/scoring';
 import { colors, fonts, radius, shadow, stripes } from '../theme';
 
 // One-tap scores, relative to par
@@ -44,8 +44,10 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
 
   const [currentHoleIndex, setCurrentHoleIndex] = useState(0);
   const [mode, setMode] = useState<Mode>('hole');
-  // The player whose score is being entered: their row is open with the quick picks
+  // The player whose row is open with the quick picks. None to start with: tap a player to open them.
   const [activePlayerId, setActivePlayerId] = useState<string | null>(null);
+  // How the tournament is ranked, for each player's running total
+  const [format, setFormat] = useState<TournamentFormat>(DEFAULT_FORMAT);
   const [scores, setScores] = useState<{ [playerId: string]: { [hole: number]: number } }>({});
   const [pickups, setPickups] = useState<{ [playerId: string]: { [hole: number]: boolean } }>({});
   const [handicaps, setHandicaps] = useState<{ [playerId: string]: number }>({});
@@ -101,14 +103,6 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     : `score|${tournamentId}|${course.id}|${playerId}|`;
   const keyFor = (playerId: string, holeNumber?: number) => playerKeyPrefix(playerId) + (holeNumber ?? 'hcp');
 
-  // The first player (from `after` onwards, wrapping round) without a score on the hole, or null
-  const nextUnscored = (ids: string[], scoreMap: any, holeIndex: number, after?: string): string | null => {
-    const holeNumber = holeNumberOf(holes[holeIndex], holeIndex);
-    const start = after ? ids.indexOf(after) + 1 : 0;
-    const ordered = [...ids.slice(start), ...ids.slice(0, start)].filter(id => id !== after);
-    return ordered.find(id => !isScored(scoreMap[id]?.[holeNumber])) || null;
-  };
-
   // jumpToNextHole: on first load, open the first hole someone still needs a score on
   const loadData = async (jumpToNextHole = false) => {
     const startedAt = Date.now();
@@ -126,6 +120,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
         setScorecard(card);
         setTournamentPlayers(t.players || []);
         setTournamentCreatorId(t.createdBy);
+        setFormat(formatOf(t));
 
         const newScores: any = {};
         const newHandicaps: any = {};
@@ -161,7 +156,6 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
           card.playerIds.some((pid: string) => !isScored(newScores[pid]?.[holeNumberOf(hole, i)])));
         const holeIndex = firstUnscored === -1 ? holes.length - 1 : firstUnscored;
         setCurrentHoleIndex(holeIndex);
-        setActivePlayerId(nextUnscored(card.playerIds, newScores, holeIndex));
       }
     } catch (error) {
       console.error('Error loading data:', error);
@@ -172,7 +166,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
 
   const goToHole = (index: number) => {
     setCurrentHoleIndex(index);
-    setActivePlayerId(nextUnscored(playerIds, scores, index));
+    setActivePlayerId(null);
     setMode('hole');
   };
 
@@ -186,12 +180,18 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     saveScore(playerId, holeNumber, score);
   };
 
-  // A quick pick or pick-up settles the hole for that player, so move on to the next one still to score
-  const setScoreAndAdvance = (playerId: string, holeNumber: number, score: number, pickedUp = false) => {
+  // A quick pick or pick-up settles the hole for that player, so their row closes
+  const setScoreAndClose = (playerId: string, holeNumber: number, score: number, pickedUp = false) => {
     setScore(playerId, holeNumber, score, pickedUp);
-    const updated = { ...scores, [playerId]: { ...(scores[playerId] || {}), [holeNumber]: score } };
-    setActivePlayerId(nextUnscored(playerIds, updated, currentHoleIndex, playerId));
+    setActivePlayerId(null);
   };
+
+  // A player's running total in the tournament's terms
+  const runningTotal = (round: ReturnType<typeof roundStats>) =>
+    round.holesPlayed === 0 ? 'No scores yet'
+      : format.scoring === 'stableford' ? `${round.points} pts thru ${round.holesPlayed}`
+      : format.scoring === 'net' ? `Net ${formatToPar(round.netToPar)} thru ${round.holesPlayed}`
+      : `${formatToPar(round.toPar)} thru ${round.holesPlayed}`;
 
   // − and + step from the current score; the first tap on an empty hole gives par, whichever button it is
   const stepScore = (playerId: string, holeNumber: number, current: number | undefined, par: number, delta: number) => {
@@ -486,7 +486,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     const round = roundStats(holes, scores[playerId], handicapOf(playerId));
     const hasUnsaved = outbox.failedKeys.some(key => key.startsWith(playerKeyPrefix(playerId)));
     const isActive = !submitted && activePlayerId === playerId;
-    const pickup = () => setScoreAndAdvance(playerId, holeNumber, pickupScore(holePar || 4, currentHole.handicap, handicapOf(playerId)), true);
+    const pickup = () => setScoreAndClose(playerId, holeNumber, pickupScore(holePar || 4, currentHole.handicap, handicapOf(playerId)), true);
 
     return (
       <View key={playerId} style={[styles.playerRow, isActive && styles.playerRowActive]}>
@@ -497,30 +497,26 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
             activeOpacity={0.7}
             accessibilityLabel={`${playerName}, ${isActive ? 'scoring' : 'tap to score'}`}
           >
-            <View style={styles.playerNameRow}>
-              <Text style={styles.playerName} numberOfLines={1}>{playerName}{isGuest(playerId) ? ' (guest)' : ''}</Text>
-              {/* A dot per handicap stroke on this hole, as on a paper card */}
-              {strokesThisHole > 0 && (
-                <Text style={styles.strokes} accessibilityLabel={`${strokesThisHole} stroke${strokesThisHole > 1 ? 's' : ''} on this hole`}>
-                  {' ●'.repeat(strokesThisHole)}
-                </Text>
-              )}
-            </View>
-            <Text style={styles.playerMeta} numberOfLines={1}>
-              {round.holesPlayed > 0 ? `${round.points} pts thru ${round.holesPlayed}` : 'No scores yet'}
-            </Text>
+            <Text style={styles.playerName} numberOfLines={1}>{playerName}{isGuest(playerId) ? ' (guest)' : ''}</Text>
+            <Text style={styles.playerMeta} numberOfLines={1}>{runningTotal(round)}</Text>
             {hasUnsaved && <Text style={styles.unsavedNote}>Not saved yet</Text>}
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.hcpChip}
-            onPress={() => {
-              setEditingHandicap(playerId);
-              setHandicapText(handicap !== undefined ? String(handicap) : '');
-            }}
-            accessibilityLabel={`Course handicap for ${playerName}`}
-          >
-            <Text style={styles.hcpChipText}>{handicap !== undefined ? `HCP ${handicap}` : 'Set HCP'}</Text>
-          </TouchableOpacity>
+          <View style={styles.hcpBlock}>
+            <TouchableOpacity
+              style={styles.hcpChip}
+              onPress={() => {
+                setEditingHandicap(playerId);
+                setHandicapText(handicap !== undefined ? String(handicap) : '');
+              }}
+              accessibilityLabel={`Course handicap for ${playerName}`}
+            >
+              <Text style={styles.hcpChipText}>{handicap !== undefined ? `HCP ${handicap}` : 'Set HCP'}</Text>
+            </TouchableOpacity>
+            {/* Handicap strokes this player gets on this hole */}
+            {strokesThisHole > 0 && (
+              <Text style={styles.strokes}>{strokesThisHole} stroke{strokesThisHole > 1 ? 's' : ''}</Text>
+            )}
+          </View>
 
           {submitted ? (
             <View style={styles.scoreSlot}>
@@ -566,7 +562,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
                     <TouchableOpacity
                       key={label}
                       style={[styles.quickBtn, selected && styles.quickBtnSelected]}
-                      onPress={() => setScoreAndAdvance(playerId, holeNumber, value)}
+                      onPress={() => setScoreAndClose(playerId, holeNumber, value)}
                       activeOpacity={0.7}
                     >
                       <Text style={[styles.quickValue, selected && styles.quickTextSelected]}>{value}</Text>
@@ -697,6 +693,9 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
               </View>
             )}
 
+            {!submitted && !activePlayerId && (
+              <Text style={styles.tapHint}>Tap a name for quick scores · hold + to pick up</Text>
+            )}
             <View style={styles.players}>
               {playerIds.map(renderPlayer)}
             </View>
@@ -1095,6 +1094,12 @@ const styles = StyleSheet.create({
   },
 
   // Players
+  tapHint: {
+    fontSize: 12,
+    color: colors.muted,
+    textAlign: 'center',
+    marginBottom: 8,
+  },
   players: {
     paddingHorizontal: 12,
     gap: 10,
@@ -1135,14 +1140,14 @@ const styles = StyleSheet.create({
     color: colors.muted,
     marginTop: 2,
   },
-  playerNameRow: {
-    flexDirection: 'row',
+  hcpBlock: {
     alignItems: 'center',
+    gap: 2,
   },
   strokes: {
     color: colors.brass,
-    fontSize: 10,
-    marginLeft: 2,
+    fontSize: 11,
+    fontWeight: '600',
   },
   unsavedNote: {
     fontSize: 12,

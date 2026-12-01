@@ -6,7 +6,8 @@ import { colors, fonts, radius, shadow } from '../theme';
 import { AppNavigation, AppRoute } from '../navigation/types';
 import { API_ENDPOINTS } from '../config/api';
 import { showAlert, confirmAction } from '../utils/notify';
-import { playerStandings, formatAverage, TOP_ROUNDS } from '../utils/scoring';
+import { playerStandings, formatOf, formatValue, describeFormat, countedText, TournamentFormat } from '../utils/scoring';
+import FormatPicker from '../components/FormatPicker';
 
 type Props = {
   navigation: AppNavigation;
@@ -54,6 +55,10 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
   // The course whose scorecards and actions are showing, and whether the creator's course controls are showing
   const [expandedCourseId, setExpandedCourseId] = useState<string | null>(null);
   const [managing, setManaging] = useState(false);
+  // Changing how the tournament is ranked (creator)
+  const [formatDraft, setFormatDraft] = useState<TournamentFormat | null>(null);
+  const [isSavingFormat, setIsSavingFormat] = useState(false);
+  const [formatError, setFormatError] = useState('');
   const [showEndModal, setShowEndModal] = useState(false);
   const [endEmail, setEndEmail] = useState('');
   const [isEnding, setIsEnding] = useState(false);
@@ -562,8 +567,33 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
     );
   };
 
+  const format = formatOf(tournament);
   const standings = tournament ? playerStandings(tournament, courses) : [];
-  const leader = standings.length > 0 && standings[0].average !== null ? standings[0] : null;
+  const leader = standings.length > 0 && standings[0].value !== null ? standings[0] : null;
+
+  const saveFormat = async () => {
+    if (!formatDraft || !tournament) return;
+    setIsSavingFormat(true);
+    setFormatError('');
+    try {
+      const response = await fetch(API_ENDPOINTS.tournamentFormat(tournament.id), {
+        method: 'PUT',
+        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ format: formatDraft }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        setTournament(data.tournament);
+        setFormatDraft(null);
+      } else {
+        setFormatError(data.error || 'Could not change the scoring. Please try again.');
+      }
+    } catch (error) {
+      setFormatError('No connection. Please try again.');
+    } finally {
+      setIsSavingFormat(false);
+    }
+  };
   const chasers = leader ? standings.slice(1) : standings;
   const activeScorecards = (tournament?.scorecards || []).filter((sc: any) => !sc.submitted);
   const playerCount = tournament?.players?.length || 0;
@@ -743,12 +773,14 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
             <Text style={styles.leaderEyebrow}>{isCompleted ? 'WINNER' : 'LEADING'}</Text>
             <Text style={styles.leaderName} numberOfLines={1}>{leader.player.username}</Text>
             <Text style={styles.leaderMeta}>
-              Best {plural(leader.roundsCounted, 'round')} · {plural(leader.birdies, 'birdie')}
+              {format.bestOf ? `Best ${plural(leader.roundsCounted, 'round')}` : plural(leader.roundsCounted, 'round')} · {plural(leader.birdies, 'birdie')}
             </Text>
           </View>
           <View style={styles.leaderScoreBlock}>
-            <Text style={styles.leaderScore}>{formatAverage(leader.average)}</Text>
-            <Text style={styles.leaderScoreLabel}>avg points</Text>
+            <Text style={styles.leaderScore}>{formatValue(leader.value, format)}</Text>
+            <Text style={styles.leaderScoreLabel}>
+              {format.scoring === 'stableford' ? (format.bestOf ? 'avg points' : 'points') : format.scoring === 'net' ? (format.bestOf ? 'avg net to par' : 'net to par') : (format.bestOf ? 'avg to par' : 'to par')}
+            </Text>
           </View>
         </View>
       )}
@@ -789,12 +821,12 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
             <View style={styles.card}>
               {chasers.map((st, index) => (
                 <View key={st.player.id} style={[styles.standRow, index < chasers.length - 1 && styles.rowDivider]}>
-                  <Text style={styles.standRank}>{st.average !== null ? index + (leader ? 2 : 1) : '–'}</Text>
+                  <Text style={styles.standRank}>{st.value !== null ? index + (leader ? 2 : 1) : '–'}</Text>
                   <Text style={styles.standName} numberOfLines={1}>{st.player.username}</Text>
                   <View style={styles.standRight}>
-                    <Text style={styles.standAvg}>{formatAverage(st.average)}</Text>
+                    <Text style={styles.standAvg}>{formatValue(st.value, format)}</Text>
                     <Text style={styles.standSub}>
-                      {st.average !== null ? `${st.roundsCounted} of ${TOP_ROUNDS}` : st.rounds.some(Boolean) ? 'in progress' : 'no rounds yet'}
+                      {st.value !== null ? countedText(st.roundsCounted, format) : st.rounds.some(Boolean) ? 'in progress' : 'no rounds yet'}
                     </Text>
                   </View>
                 </View>
@@ -803,9 +835,20 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                 <Text style={styles.cardEmpty}>{leader ? 'Only one player so far' : 'No players have joined yet'}</Text>
               )}
             </View>
-            {!leader && courses.length > 0 && (
-              <Text style={styles.note}>Rankings start once someone finishes a round. Each player's best {TOP_ROUNDS} rounds count.</Text>
-            )}
+            <View style={styles.formatRow}>
+              <Text style={styles.formatText}>
+                {describeFormat(format)}{!leader && courses.length > 0 ? '. Rankings start once someone finishes a round.' : ''}
+              </Text>
+              {isCreator && (
+                <TouchableOpacity
+                  style={styles.formatChange}
+                  onPress={() => { setFormatError(''); setFormatDraft(format); }}
+                  accessibilityLabel="Change how the tournament is scored"
+                >
+                  <Text style={styles.formatChangeText}>Change</Text>
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
         )}
 
@@ -871,6 +914,28 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           )}
         </View>
       </View>
+
+      {/* Scoring format (creator) */}
+      <Modal visible={!!formatDraft} animationType="slide" transparent onRequestClose={() => setFormatDraft(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: '90%' }]}>
+            <ScrollView>
+              <Text style={styles.modalTitle}>Scoring</Text>
+              <Text style={styles.modalSubtitle}>Only the leaderboards change. Every score already entered stays as it is.</Text>
+              {formatDraft && <FormatPicker value={formatDraft} onChange={setFormatDraft} />}
+              {!!formatError && <Text style={[styles.endError, { marginTop: 12 }]}>{formatError}</Text>}
+              <View style={[styles.modalActions, { marginTop: 18 }]}>
+                <TouchableOpacity style={styles.modalCancelButton} onPress={() => setFormatDraft(null)}>
+                  <Text style={styles.modalCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.modalAddButton, isSavingFormat && styles.disabledButton]} onPress={saveFormat} disabled={isSavingFormat}>
+                  <Text style={styles.modalAddText}>{isSavingFormat ? 'Saving...' : 'Save'}</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {/* End Tournament Modal */}
       <Modal
@@ -1436,13 +1501,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.hairline,
   },
-  note: {
-    fontSize: 12,
-    color: colors.muted,
-    marginTop: 8,
-    paddingHorizontal: 6,
-    lineHeight: 17,
-  },
   disabledButton: {
     opacity: 0.4,
   },
@@ -1596,6 +1654,29 @@ const styles = StyleSheet.create({
   standSub: {
     fontSize: 11,
     color: colors.muted,
+  },
+  formatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+    paddingHorizontal: 6,
+  },
+  formatText: {
+    flex: 1,
+    fontSize: 12,
+    color: colors.muted,
+    lineHeight: 17,
+  },
+  formatChange: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingLeft: 8,
+  },
+  formatChangeText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.brass,
   },
   cardEmpty: {
     paddingVertical: 18,
