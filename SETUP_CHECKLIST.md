@@ -1,0 +1,120 @@
+# Setup Checklist: End Tournament Emails + Google/Apple Sign-In
+
+Work top to bottom. Set the Railway variables (parts 1–3) **before** deploying (part 4).
+Railway variables live in: Railway → **golf** project → **golf** service → **Variables**.
+
+Replace `<your-site>` below with your Netlify subdomain.
+
+---
+
+## 1. Email (End Tournament results)
+
+Railway's Hobby plan blocks normal (SMTP) email, so this uses Resend, which sends over HTTPS.
+
+- [x] Create a free account at [resend.com](https://resend.com)
+- [x] In Resend, create an **API key**
+- [x] Railway variable: `RESEND_API_KEY` = the API key
+- [x] In Resend, **add and verify a domain** you own (add the DNS records it gives you)
+  - Until a domain is verified, Resend only delivers to the email address you signed up with
+- [x] Railway variable: `EMAIL_FROM` = `Caddie <results@yourdomain.com>` (must use the verified domain)
+- [x] Railway variable: `APP_URL` = `https://<your-site>.netlify.app` (the **View Tournament** link in the email; without it the email has no link)
+
+---
+
+## 2. Sign in with Google
+
+- [x] Open [Google Cloud Console](https://console.cloud.google.com) and create or select a project
+- [x] **APIs & Services → OAuth consent screen**: choose *External*, set app name `Caddie` and a support email
+- [ ] **Publish** the consent screen (in *Testing* mode, only the test users you list can sign in)
+- [x] **APIs & Services → Credentials → Create credentials → OAuth client ID** → type **Web application**
+- [x] Under **Authorized JavaScript origins**, add all three:
+  - [x] `https://<your-site>.netlify.app`
+  - [x] `http://localhost:8082`
+  - [x] `http://localhost`
+- [x] Railway variable: `GOOGLE_CLIENT_ID` = the Client ID (ends in `.apps.googleusercontent.com`). You don't need the client secret.
+
+---
+
+## 3. Sign in with Apple
+
+Needs a paid Apple Developer Program membership ($99/year). Apple sign-in does **not** work on `localhost`, so test it on the live site.
+
+- [x] Join the [Apple Developer Program](https://developer.apple.com/programs/)
+- [x] **Certificates, Identifiers & Profiles → Identifiers → +** → **App IDs**
+  - [x] Use the bundle ID you'll ship the iOS app with (e.g. `com.yourname.caddie`) - I used 'com.rh-apps.caddie'
+  - [x] Tick **Sign in with Apple**
+  - [ ] Update the placeholder `com.yourname.golftournamentapp` in `golf-tournament-app/app.json` to match
+- [x] **Identifiers → +** → **Services IDs** → create one, e.g. `com.yourname.caddie.web` - I used 'com.rh-apps.caddie.web'
+- [x] Open that Services ID, tick **Sign in with Apple** → **Configure**:
+  - [x] Primary App ID: the App ID from above
+  - [x] Domains: `<your-site>.netlify.app` (no `https://`)
+  - [x] Return URLs: `https://<your-site>.netlify.app`
+- [ ] If Apple asks you to verify the domain: download the file and put it at `golf-tournament-app/public/.well-known/apple-developer-domain-association.txt`, then redeploy the frontend
+- [x] Railway variable: `APPLE_CLIENT_ID` = the **Services ID** (e.g. `com.yourname.caddie.web`), not the App ID
+- [ ] Only if Apple later rejects the redirect URL: set the Railway variable `APPLE_REDIRECT_URI` to exactly the Return URL you registered
+
+---
+
+## 4. Deploy
+
+- [ ] Commit and push the code changes to GitHub
+- [ ] Deploy the backend (Railway is not connected to GitHub, so this is manual):
+  ```
+  cd backend
+  railway login
+  railway up --detach
+  ```
+- [ ] Check the Railway deploy logs for `📧 Email service: using Resend API`
+- [ ] Open `https://golf-production-2296.up.railway.app/api/auth/providers` and check that `google` and `apple` show your IDs (not `null`)
+- [ ] Redeploy the frontend to Netlify (push to GitHub if Netlify auto-deploys, otherwise run `npm run build` in `golf-tournament-app/` and upload the output)
+
+---
+
+## 5. Test it
+
+**End Tournament email**
+- [ ] On a throwaway test tournament (ending one marks it completed), tap **🏁 End Tournament** as the creator and enter your email
+- [ ] The email arrives, and the standings and stats look right
+- [ ] The **View Tournament** button in the email opens that tournament (after login if needed)
+- [ ] **Email Results** on the completed tournament sends it again
+
+**Google**
+- [ ] The **Continue with Google** button shows on the login screen
+- [ ] First sign-in: choose **"Already have a Caddie account? Link it"** and enter your existing username and password
+- [ ] Your existing tournaments are all there
+- [ ] Sign out, then sign in with Google again: it goes straight in
+- [ ] Your username and password still work too
+
+**Apple** (live site only)
+- [ ] Repeat the Google checks with **Continue with Apple**
+
+**Score saving** (on your phone)
+- [ ] Open a group scorecard, switch on airplane mode, and enter a score: a "not saved yet" banner appears and the score stays on screen
+- [ ] Switch airplane mode off: the banner disappears within a few seconds and the score shows on the leaderboard
+
+**Security clean-up**
+- [ ] Try signing in on the live site as `TestPlayer1` / `password123`. If it works, those demo accounts exist in production; tell Claude so they can be removed
+
+**Friends**
+- [ ] Tell everyone: the first time you use Google or Apple, choose **"Link it"** and enter your existing username and password. Otherwise you get a new, empty account, and there's no way to merge it afterwards.
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Google or Apple button doesn't appear | The `/api/auth/providers` URL above shows `null` → the variable is missing or the backend wasn't redeployed |
+| Google popup says `origin_mismatch` | The site URL isn't in **Authorized JavaScript origins** exactly as shown in the browser (changes can take a few minutes to apply) |
+| Google says "Access blocked… app is being tested" | Publish the OAuth consent screen, or add the user as a test user |
+| Apple says "Invalid web redirect url" | The Return URL doesn't match: set `APPLE_REDIRECT_URI` to the exact registered URL |
+| Email arrives but has no **View Tournament** button | `APP_URL` isn't set on Railway |
+| "Tournament ended, but the email could not be sent: …" | Read the message. Usually `EMAIL_FROM` isn't on a Resend-verified domain, or `RESEND_API_KEY` is wrong. Fix it, then use **Email Results** |
+
+---
+
+## Later (optional)
+
+- [ ] Google/Apple sign-in in the native iOS/Android apps (needs native SDKs and a dev build; Apple requires Apple sign-in on iOS if Google is offered)
+- [ ] Show password-login error messages on web (currently `Alert.alert`, which does nothing in browsers)
+- [ ] Hash stored passwords (currently plain text)

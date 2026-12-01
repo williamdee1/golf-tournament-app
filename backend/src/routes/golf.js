@@ -1,5 +1,8 @@
 const express = require('express');
+const dns = require('dns').promises;
+const net = require('net');
 const golfCourseApi = require('../services/golfCourseApi');
+const authRouter = require('./auth');
 
 const router = express.Router();
 
@@ -97,7 +100,53 @@ router.get('/nearby', async (req, res) => {
   }
 });
 
-router.post('/scrape-url', async (req, res) => {
+// Scraping can start a headless browser, so cap how many run at once
+const MAX_CONCURRENT_SCRAPES = 2;
+let activeScrapes = 0;
+
+const isPrivateAddress = (address) => {
+  if (net.isIPv4(address)) {
+    const [a, b] = address.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168);
+  }
+  const ip = address.toLowerCase();
+  if (ip.startsWith('::ffff:')) return isPrivateAddress(ip.slice(7));
+  return ip === '::' || ip === '::1' || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80');
+};
+
+// Only public http(s) sites may be scraped, never the server's own network (e.g. *.railway.internal).
+// Throws an Error with a user-facing message otherwise.
+const assertPublicUrl = async (rawUrl) => {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch (_) {
+    throw new Error('Please enter a valid web address');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Only http and https web addresses are supported');
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || /\.(localhost|local|internal)$/.test(host)) {
+    throw new Error('That web address is not allowed');
+  }
+  let addresses;
+  try {
+    addresses = await dns.lookup(host, { all: true });
+  } catch (_) {
+    throw new Error('Could not find that website');
+  }
+  if (addresses.some(({ address }) => isPrivateAddress(address))) {
+    throw new Error('That web address is not allowed');
+  }
+};
+
+router.post('/scrape-url', authRouter.authenticateUser, async (req, res) => {
+  let scrapeStarted = false;
   try {
     const { url } = req.body;
 
@@ -106,6 +155,21 @@ router.post('/scrape-url', async (req, res) => {
         error: 'URL is required'
       });
     }
+
+    try {
+      await assertPublicUrl(url);
+    } catch (error) {
+      return res.status(400).json({ error: 'Invalid URL', message: error.message });
+    }
+
+    if (activeScrapes >= MAX_CONCURRENT_SCRAPES) {
+      return res.status(429).json({
+        error: 'Busy',
+        message: 'Another course is being fetched right now. Please try again in a moment.'
+      });
+    }
+    activeScrapes++;
+    scrapeStarted = true;
 
     console.log(`🏌️ Scraping scorecard from user-provided URL: ${url}`);
 
@@ -134,6 +198,8 @@ router.post('/scrape-url', async (req, res) => {
       error: 'URL scraping failed',
       message: error.message
     });
+  } finally {
+    if (scrapeStarted) activeScrapes--;
   }
 });
 

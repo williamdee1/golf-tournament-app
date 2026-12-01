@@ -27,6 +27,8 @@ export const API_ENDPOINTS = {
   // Authentication
   login: `${API_BASE_URL}/api/auth/login`,
   register: `${API_BASE_URL}/api/auth/register`,
+  authProviders: `${API_BASE_URL}/api/auth/providers`,
+  socialLogin: `${API_BASE_URL}/api/auth/social`,
 
   // Tournaments
   tournaments: `${API_BASE_URL}/api/tournaments`,
@@ -36,6 +38,7 @@ export const API_ENDPOINTS = {
   joinedTournaments: `${API_BASE_URL}/api/tournaments/joined`,
   deleteTournament: (id: string) => `${API_BASE_URL}/api/tournaments/${id}`,
   reorderCourses: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/reorder-courses`,
+  endTournament: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/end`,
 
   // Courses  
   addCourse: (tournamentId: string) => `${API_BASE_URL}/api/tournaments/${tournamentId}/courses`,

@@ -150,7 +150,7 @@ const activeStyles = StyleSheet.create({
 });
 
 export default function TournamentDetail({ navigation, route, user, sessionToken }: Props) {
-  const { tournamentName, tournamentId, isExisting } = route.params;
+  const { tournamentName: initialTournamentName, tournamentId, isExisting } = route.params;
   const [courses, setCourses] = useState<Course[]>([]);
   const [showAddCourseModal, setShowAddCourseModal] = useState(false);
   const [courseUrl, setCourseUrl] = useState('');
@@ -170,6 +170,14 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
   const [topXValue, setTopXValue] = useState<1 | 2 | 3>(1);
   const [teamAssignments, setTeamAssignments] = useState<{[playerId: string]: 0 | 1}>({});
   const [coursesExpanded, setCoursesExpanded] = useState(false);
+  const [showEndModal, setShowEndModal] = useState(false);
+  const [endEmail, setEndEmail] = useState('');
+  const [isEnding, setIsEnding] = useState(false);
+  const [endResult, setEndResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  // Opening from an emailed link only passes the ID, so fall back to the loaded name
+  const tournamentName = tournament?.name || initialTournamentName || '';
+  const isCompleted = tournament?.status === 'completed';
 
   // Load existing tournament data when component mounts
   useEffect(() => {
@@ -215,6 +223,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
       const scrapeResponse = await fetch(API_ENDPOINTS.golfScrape, {
         method: 'POST',
         headers: {
+          'Authorization': `Bearer ${sessionToken}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ url: courseUrl.trim() }),
@@ -457,6 +466,8 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
 
       if (data.success) {
         setTournament(data.tournament);
+        // The server assigns course ids, so switch to its copy of the courses
+        setCourses(data.tournament.courses || []);
         Alert.alert(
           'Tournament Created!',
           `Tournament "${tournamentName}" has been created successfully!\n\nTournament ID: ${data.tournament.id}\n\nShare this ID with other players so they can join your tournament.`,
@@ -542,6 +553,38 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
     }
   };
 
+  const endTournament = async () => {
+    const tid = tournament?.id || tournamentId;
+    const recipient = endEmail.trim();
+    setIsEnding(true);
+    setEndResult(null);
+    try {
+      const response = await fetch(API_ENDPOINTS.endTournament(tid), {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: recipient }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        setTournament(data.tournament);
+        setEndResult(data.emailSent
+          ? { ok: true, message: `Results sent to ${recipient}` }
+          : { ok: false, message: `Tournament ended, but the email could not be sent: ${data.emailError}` });
+      } else {
+        setEndResult({ ok: false, message: data.error || 'Failed to end tournament' });
+      }
+    } catch (error) {
+      setEndResult({ ok: false, message: 'Failed to connect to server. Please try again.' });
+    } finally {
+      setIsEnding(false);
+    }
+  };
+
+  const closeEndModal = () => {
+    setShowEndModal(false);
+    setEndResult(null);
+  };
+
   const toggleScorecardPlayer = (playerId: string) => {
     setScorecardSelectedPlayers(prev =>
       prev.includes(playerId) ? prev.filter(id => id !== playerId) : [...prev, playerId]
@@ -558,8 +601,15 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
         </TouchableOpacity>
         <Text style={styles.title}>{tournamentName}</Text>
         {(tournament?.id || isExisting) ? (
-          <View style={styles.idBadge}>
-            <Text style={styles.idBadgeText}>ID: {tournament?.id || tournamentId}</Text>
+          <View style={styles.headerBadges}>
+            <View style={styles.idBadge}>
+              <Text style={styles.idBadgeText}>ID: {tournament?.id || tournamentId}</Text>
+            </View>
+            {isCompleted && (
+              <View style={[styles.idBadge, styles.completedBadge]}>
+                <Text style={[styles.idBadgeText, styles.completedBadgeText]}>COMPLETED</Text>
+              </View>
+            )}
           </View>
         ) : (
           <Text style={styles.headerSubtitle}>Add courses and start your tournament</Text>
@@ -924,7 +974,77 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
             </Text>
           </TouchableOpacity>
         )}
+
+        {tournament && tournament.createdBy === user?.id && (
+          <TouchableOpacity
+            style={isCompleted ? styles.shareButton : styles.endButton}
+            onPress={() => setShowEndModal(true)}
+          >
+            <Text style={isCompleted ? styles.shareButtonText : styles.endButtonText}>
+              {isCompleted ? 'Email Results' : '🏁  End Tournament'}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
+
+      {/* End Tournament Modal */}
+      <Modal
+        visible={showEndModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={closeEndModal}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            {endResult?.ok ? (
+              <>
+                <Text style={styles.modalTitle}>Results Sent</Text>
+                <Text style={styles.modalSubtitle}>{endResult.message}</Text>
+                <View style={styles.modalActions}>
+                  <TouchableOpacity style={[styles.modalAddButton, { flex: 1 }]} onPress={closeEndModal}>
+                    <Text style={styles.modalAddText}>Done</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : (
+              <>
+                <Text style={styles.modalTitle}>{isCompleted ? 'Email Results' : 'End Tournament'}</Text>
+                <Text style={styles.modalSubtitle}>
+                  {isCompleted
+                    ? 'Send the final standings, stats and a link to this tournament to:'
+                    : 'This marks the tournament as completed. The final standings, stats and a link to this tournament will be emailed to:'}
+                </Text>
+                <TextInput
+                  style={[styles.urlInput, { minHeight: 44, marginBottom: 12 }]}
+                  placeholder="name@example.com"
+                  value={endEmail}
+                  onChangeText={setEndEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                {endResult && !endResult.ok && (
+                  <Text style={styles.endError}>{endResult.message}</Text>
+                )}
+                <View style={[styles.modalActions, { marginTop: 12 }]}>
+                  <TouchableOpacity style={styles.modalCancelButton} onPress={closeEndModal}>
+                    <Text style={styles.modalCancelText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.modalAddButton, (!endEmail.trim() || isEnding) && styles.disabledButton]}
+                    onPress={endTournament}
+                    disabled={!endEmail.trim() || isEnding}
+                  >
+                    <Text style={styles.modalAddText}>
+                      {isEnding ? 'Sending...' : isCompleted ? 'Send' : 'End & Send'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
 
       {/* Edit Course Modal */}
       <Modal
@@ -1280,6 +1400,17 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
     letterSpacing: 1,
+  },
+  headerBadges: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  completedBadge: {
+    backgroundColor: 'rgba(45,158,95,0.3)',
+    borderColor: 'rgba(45,158,95,0.6)',
+  },
+  completedBadgeText: {
+    color: '#ffffff',
   },
 
   // Sections
@@ -1712,6 +1843,26 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     letterSpacing: 0.5,
+  },
+  endButton: {
+    backgroundColor: 'transparent',
+    padding: 15,
+    borderRadius: 4,
+    alignItems: 'center',
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#c62828',
+  },
+  endButtonText: {
+    color: '#c62828',
+    fontSize: 13,
+    fontWeight: '500',
+    letterSpacing: 0.5,
+  },
+  endError: {
+    color: '#c62828',
+    fontSize: 13,
+    textAlign: 'center',
   },
 
   // Modals

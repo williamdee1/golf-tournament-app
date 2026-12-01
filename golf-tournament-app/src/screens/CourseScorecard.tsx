@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, TextInput } from 'react-native';
 import { NavigationProp, RouteProp } from '@react-navigation/native';
 import { API_ENDPOINTS } from '../config/api';
+import { queueSave, pendingValue, useOutbox } from '../services/scoreOutbox';
+import SaveStatusBanner from '../components/SaveStatusBanner';
 
 type Props = {
   navigation: NavigationProp<any>;
@@ -25,7 +27,17 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
   const isViewingOwnScorecard = !viewingPlayer || viewingPlayer.id === user?.id;
   const [scores, setScores] = useState<{ [key: number]: number }>({});
   const [courseHandicap, setCourseHandicap] = useState<string>('');
-  const [isLoading, setIsLoading] = useState(false);
+  const outbox = useOutbox();
+
+  // Load existing scores on component mount
+  useEffect(() => {
+    if (course) loadScores();
+  }, []);
+
+  // The server refused a save (e.g. the tournament ended), so show what it actually has
+  useEffect(() => {
+    if (course && outbox.rejection) loadScores();
+  }, [outbox.rejection]);
 
   if (!course) {
     return (
@@ -39,10 +51,8 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
 
   const tee = course.tees?.[selectedTeeIndex] || course.tees?.[0];
 
-  // Load existing scores on component mount
-  useEffect(() => {
-    loadScores();
-  }, []);
+  // Outbox key for this player's hole (or handicap), shared with GroupScorecard
+  const keyFor = (holeNumber?: number) => `score|${tournamentId}|${course.id}|${currentPlayer?.id}|${holeNumber ?? 'hcp'}`;
 
   const loadScores = async () => {
     // Use pre-loaded scores (e.g. for guest players whose scores live on the scorecard)
@@ -64,11 +74,19 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
       const data = await response.json();
 
       if (data.success) {
-        const playerScores = data.tournament.scores?.[currentPlayer.id]?.[course.id] || {};
+        const playerScores = { ...(data.tournament.scores?.[currentPlayer.id]?.[course.id] || {}) };
+        // Keep this device's changes that haven't reached the server yet
+        (course.holes || []).forEach((hole: Hole, i: number) => {
+          const holeNumber = hole.number || (i + 1);
+          const pending = pendingValue(keyFor(holeNumber));
+          if (pending === undefined) return;
+          if (pending.score === null) delete playerScores[holeNumber];
+          else playerScores[holeNumber] = pending.score;
+        });
         setScores(playerScores);
 
         // Load course handicap
-        const playerCourseHandicap = data.tournament.handicaps?.[currentPlayer.id]?.[course.id];
+        const playerCourseHandicap = pendingValue(keyFor())?.courseHandicap ?? data.tournament.handicaps?.[currentPlayer.id]?.[course.id];
         if (playerCourseHandicap !== undefined) {
           setCourseHandicap(playerCourseHandicap.toString());
         }
@@ -78,81 +96,36 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
     }
   };
 
-  const saveScore = async (holeNumber: number, score: number) => {
+  // Shows the score straight away; the outbox gets it to the server (retrying if the signal drops).
+  // A null score clears the hole.
+  const saveScore = (holeNumber: number, score: number | null) => {
     if (!tournamentId || !user || !sessionToken) {
       Alert.alert('Error', 'You must be logged in to save scores');
       return;
     }
 
-    setIsLoading(true);
-    try {
-      const response = await fetch(API_ENDPOINTS.saveScore(tournamentId, course.id, holeNumber), {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${sessionToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ score }),
-      });
-
-      const data = await response.json();
-
-      if (data.success) {
-        setScores(prev => ({ ...prev, [holeNumber]: score }));
-      } else {
-        Alert.alert('Error', data.error || 'Failed to save score');
-      }
-    } catch (error) {
-      console.error('Save score error:', error);
-      Alert.alert('Error', 'Failed to save score. Please try again.');
-    } finally {
-      setIsLoading(false);
-    }
+    setScores(prev => {
+      const next = { ...prev };
+      if (score === null) delete next[holeNumber];
+      else next[holeNumber] = score;
+      return next;
+    });
+    queueSave(keyFor(holeNumber), API_ENDPOINTS.saveScore(tournamentId, course.id, holeNumber), { score }, sessionToken);
   };
 
-  const saveCourseHandicap = async (handicap: number) => {
+  const saveCourseHandicap = (handicap: number) => {
     if (!tournamentId || !user || !sessionToken) {
       return;
     }
-
-    try {
-      const response = await fetch(API_ENDPOINTS.saveHandicap(tournamentId, course.id), {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${sessionToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ courseHandicap: handicap }),
-      });
-
-      const data = await response.json();
-
-      if (!data.success) {
-        console.error('Failed to save course handicap:', data.error);
-      } else {
-        console.log('Course handicap saved successfully:', handicap);
-      }
-    } catch (error) {
-      console.error('Save course handicap error:', error);
-    }
+    queueSave(keyFor(), API_ENDPOINTS.saveHandicap(tournamentId, course.id), { courseHandicap: handicap }, sessionToken);
   };
 
   const handleScoreChange = (holeNumber: number, scoreText: string) => {
-    console.log('Score change:', holeNumber, scoreText);
     const score = parseInt(scoreText);
     if (!isNaN(score) && score >= 1 && score <= 20) {
-      console.log('Saving score:', holeNumber, score);
       saveScore(holeNumber, score);
     } else if (scoreText === '') {
-      // Allow empty input for editing
-      console.log('Clearing score for hole:', holeNumber);
-      setScores(prev => {
-        const newScores = { ...prev };
-        delete newScores[holeNumber];
-        return newScores;
-      });
-    } else {
-      console.log('Invalid score:', scoreText);
+      saveScore(holeNumber, null);
     }
   };
 
@@ -302,6 +275,7 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
 
   return (
     <ScrollView style={styles.container}>
+      <SaveStatusBanner />
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
           <Text style={styles.backButtonText}>← Back</Text>

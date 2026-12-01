@@ -1,12 +1,14 @@
 const express = require('express');
 const crypto = require('crypto');
+const { createRemoteJWKSet, jwtVerify } = require('jose');
 const persistence = require('../services/persistence');
 
 const router = express.Router();
 
 // Initialised empty; populated async by initUsers() at server startup
 let users = [];
-let sessions = {};
+// No prototype, so a token like "constructor" can never match an inherited property
+let sessions = Object.create(null);
 
 const saveUsers = () => persistence.save('users', users);
 
@@ -19,9 +21,9 @@ const initUsers = async () => {
   console.log(`👤 ${users.length} users loaded`);
 };
 
-// Initialize with test users for demo purposes
+// Initialize with test users for demo purposes (local dev only: they have a known password)
 const initializeTestUsers = () => {
-  if (users.length === 0) {
+  if (users.length === 0 && !persistence.usesDatabase) {
     users.push({
       id: 'test-user-1',
       username: 'TestPlayer1',
@@ -50,6 +52,35 @@ const generateUserId = () => crypto.randomBytes(16).toString('hex');
 
 // Helper function to generate session token
 const generateSessionToken = () => crypto.randomBytes(32).toString('hex');
+
+// Sign in with Google / Apple: the app sends the provider's ID token, which is verified
+// against the provider's published keys. Accounts are matched on the token's stable `sub`.
+const socialProviders = {
+  google: {
+    label: 'Google',
+    clientId: () => process.env.GOOGLE_CLIENT_ID,
+    issuer: ['https://accounts.google.com', 'accounts.google.com'],
+    jwks: createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs')),
+  },
+  apple: {
+    label: 'Apple',
+    clientId: () => process.env.APPLE_CLIENT_ID, // the web Services ID
+    issuer: 'https://appleid.apple.com',
+    jwks: createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys')),
+  },
+};
+
+const isUsernameTaken = (username) =>
+  users.some(u => u.username.toLowerCase() === username.trim().toLowerCase());
+
+const suggestUsername = (name) => {
+  const base = (name || '').replace(/\s+/g, ' ').trim().slice(0, 24) || 'Golfer';
+  let candidate = base;
+  for (let n = 2; isUsernameTaken(candidate); n++) {
+    candidate = `${base} ${n}`;
+  }
+  return candidate;
+};
 
 // Register new user
 router.post('/register', (req, res) => {
@@ -150,6 +181,114 @@ router.post('/login', (req, res) => {
     console.error('❌ Login error:', error);
     res.status(500).json({
       error: 'Login failed',
+      message: error.message
+    });
+  }
+});
+
+// Which social sign-in providers are configured (the app hides buttons for the rest)
+router.get('/providers', (req, res) => {
+  res.json({
+    success: true,
+    google: process.env.GOOGLE_CLIENT_ID ? { clientId: process.env.GOOGLE_CLIENT_ID } : null,
+    apple: process.env.APPLE_CLIENT_ID
+      ? { clientId: process.env.APPLE_CLIENT_ID, redirectURI: process.env.APPLE_REDIRECT_URI || null }
+      : null
+  });
+});
+
+// Sign in with a Google/Apple ID token.
+// An unknown account gets { needsAccount: true }; the app then calls again with
+// action 'create' (new user) or 'link' (attach to an existing username/password account).
+router.post('/social', async (req, res) => {
+  try {
+    const { provider, idToken, name, action, username, password, handicapIndex } = req.body;
+
+    const config = Object.hasOwn(socialProviders, provider) ? socialProviders[provider] : null;
+    if (!config || !config.clientId()) {
+      return res.status(400).json({ error: 'This sign-in method is not available' });
+    }
+    if (!idToken) {
+      return res.status(400).json({ error: 'Missing sign-in token' });
+    }
+
+    let claims;
+    try {
+      ({ payload: claims } = await jwtVerify(idToken, config.jwks, {
+        issuer: config.issuer,
+        audience: config.clientId()
+      }));
+    } catch (error) {
+      console.error(`❌ ${config.label} token verification failed:`, error.message);
+      return res.status(401).json({ error: `${config.label} sign-in could not be verified. Please try again.` });
+    }
+
+    let user = users.find(u => u.authProviders?.[provider] === claims.sub);
+
+    if (!user && action === 'link') {
+      if (!username || !password) {
+        return res.status(400).json({ error: 'Username and password are required' });
+      }
+      const existing = users.find(u => u.username.toLowerCase() === username.trim().toLowerCase());
+      if (!existing || existing.password !== password) {
+        return res.status(401).json({ error: 'Invalid username or password' });
+      }
+      if (existing.authProviders?.[provider]) {
+        return res.status(409).json({ error: `That account is already linked to a different ${config.label} account` });
+      }
+      existing.authProviders = { ...existing.authProviders, [provider]: claims.sub };
+      saveUsers();
+      user = existing;
+      console.log(`🔗 ${config.label} account linked to ${user.username}`);
+    } else if (!user && action === 'create') {
+      if (!username || !username.trim()) {
+        return res.status(400).json({ error: 'Username is required' });
+      }
+      if (isUsernameTaken(username)) {
+        return res.status(409).json({ error: 'Username already taken' });
+      }
+      user = {
+        id: generateUserId(),
+        username: username.trim(),
+        handicapIndex: parseFloat(handicapIndex) || null,
+        authProviders: { [provider]: claims.sub },
+        createdAt: new Date().toISOString(),
+        tournaments: []
+      };
+      users.push(user);
+      saveUsers();
+      console.log(`✅ User registered via ${config.label}: ${user.username}`);
+    } else if (!user) {
+      // Apple only sends the user's name to the app on first sign-in, so it comes in the body
+      return res.json({
+        success: false,
+        needsAccount: true,
+        suggestedUsername: suggestUsername(claims.name || name || (claims.email || '').split('@')[0])
+      });
+    }
+
+    const sessionToken = generateSessionToken();
+    sessions[sessionToken] = {
+      userId: user.id,
+      createdAt: new Date().toISOString()
+    };
+
+    console.log(`✅ User logged in via ${config.label}: ${user.username}`);
+
+    res.json({
+      success: true,
+      user: {
+        id: user.id,
+        username: user.username,
+        handicapIndex: user.handicapIndex
+      },
+      sessionToken
+    });
+
+  } catch (error) {
+    console.error('❌ Social login error:', error);
+    res.status(500).json({
+      error: 'Sign-in failed',
       message: error.message
     });
   }

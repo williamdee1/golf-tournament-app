@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, Modal, Alert, Platform } from 'react-native';
 import { API_ENDPOINTS } from '../config/api';
+import { queueSave, pendingValue, useOutbox } from '../services/scoreOutbox';
+import SaveStatusBanner from '../components/SaveStatusBanner';
 
 type Props = {
   navigation: any;
@@ -21,8 +23,10 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(scorecard.submitted || false);
   const [activeTab, setActiveTab] = useState<'scoring' | 'sideGame'>('scoring');
+  const [submitError, setSubmitError] = useState('');
   const longPressTimers = useRef<{ [playerId: string]: ReturnType<typeof setTimeout> }>({});
   const longPressFired = useRef<{ [playerId: string]: boolean }>({});
+  const outbox = useOutbox();
 
   const holes = course.holes || [];
   const currentHole = holes[currentHoleIndex];
@@ -32,7 +36,18 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     loadData();
   }, []);
 
+  // The server refused a save (e.g. the tournament ended), so show what it actually has
+  useEffect(() => {
+    if (outbox.rejection) loadData();
+  }, [outbox.rejection]);
+
   const guestIds = new Set((scorecard.guestPlayers || []).map((g: any) => g.id));
+
+  // Outbox keys: one per player per hole, plus one for the handicap
+  const playerKeyPrefix = (playerId: string) => guestIds.has(playerId)
+    ? `guest|${tournamentId}|${scorecard.id}|${playerId}|`
+    : `score|${tournamentId}|${course.id}|${playerId}|`;
+  const keyFor = (playerId: string, holeNumber?: number) => playerKeyPrefix(playerId) + (holeNumber ?? 'hcp');
 
   const loadData = async () => {
     try {
@@ -57,6 +72,18 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
             const h = t.handicaps?.[playerId]?.[course.id];
             if (h !== undefined) newHandicaps[playerId] = h;
           }
+
+          // Keep this device's changes that haven't reached the server yet
+          newScores[playerId] = { ...newScores[playerId] };
+          holes.forEach((hole: any, i: number) => {
+            const hNum = hole.number || (i + 1);
+            const pending = pendingValue(keyFor(playerId, hNum));
+            if (pending === undefined) return;
+            if (pending.score === null) delete newScores[playerId][hNum];
+            else newScores[playerId][hNum] = pending.score;
+          });
+          const pendingHandicap = pendingValue(keyFor(playerId));
+          if (pendingHandicap !== undefined) newHandicaps[playerId] = pendingHandicap.courseHandicap;
         }
         setScores(newScores);
         setHandicaps(newHandicaps);
@@ -113,48 +140,29 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     clearTimeout(longPressTimers.current[playerId]);
   };
 
-  const saveScore = async (playerId: string, holeNumber: number, score: number) => {
+  // Shows the score straight away; the outbox gets it to the server (retrying if the signal drops)
+  const saveScore = (playerId: string, holeNumber: number, score: number) => {
     setScores(prev => ({
       ...prev,
       [playerId]: { ...(prev[playerId] || {}), [holeNumber]: score }
     }));
-    try {
-      if (guestIds.has(playerId)) {
-        await fetch(API_ENDPOINTS.saveGuestScore(tournamentId, scorecard.id, holeNumber), {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${sessionToken}` },
-          body: JSON.stringify({ guestId: playerId, score })
-        });
-      } else {
-        await fetch(API_ENDPOINTS.saveScore(tournamentId, course.id, holeNumber), {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${sessionToken}` },
-          body: JSON.stringify({ score, targetPlayerId: playerId })
-        });
-      }
-    } catch (error) {
-      console.error('Error saving score:', error);
+    if (guestIds.has(playerId)) {
+      queueSave(keyFor(playerId, holeNumber), API_ENDPOINTS.saveGuestScore(tournamentId, scorecard.id, holeNumber),
+        { guestId: playerId, score }, sessionToken || '');
+    } else {
+      queueSave(keyFor(playerId, holeNumber), API_ENDPOINTS.saveScore(tournamentId, course.id, holeNumber),
+        { score, targetPlayerId: playerId }, sessionToken || '');
     }
   };
 
-  const saveHandicap = async (playerId: string, handicap: number) => {
+  const saveHandicap = (playerId: string, handicap: number) => {
     setHandicaps(prev => ({ ...prev, [playerId]: handicap }));
-    try {
-      if (guestIds.has(playerId)) {
-        await fetch(API_ENDPOINTS.saveGuestHandicap(tournamentId, scorecard.id), {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${sessionToken}` },
-          body: JSON.stringify({ guestId: playerId, courseHandicap: handicap })
-        });
-      } else {
-        await fetch(API_ENDPOINTS.saveHandicap(tournamentId, course.id), {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${sessionToken}` },
-          body: JSON.stringify({ courseHandicap: handicap, targetPlayerId: playerId })
-        });
-      }
-    } catch (error) {
-      console.error('Error saving handicap:', error);
+    if (guestIds.has(playerId)) {
+      queueSave(keyFor(playerId), API_ENDPOINTS.saveGuestHandicap(tournamentId, scorecard.id),
+        { guestId: playerId, courseHandicap: handicap }, sessionToken || '');
+    } else {
+      queueSave(keyFor(playerId), API_ENDPOINTS.saveHandicap(tournamentId, course.id),
+        { courseHandicap: handicap, targetPlayerId: playerId }, sessionToken || '');
     }
   };
 
@@ -170,10 +178,13 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
   };
 
   const handleSubmitScorecard = () => {
+    const unsaved = outbox.pendingKeys.filter(key => scorecard.playerIds.some((pid: string) => key.startsWith(playerKeyPrefix(pid)))).length;
     confirmAction(
-      'Submit this scorecard? Scores will be locked but you can re-open to edit if needed.',
+      (unsaved > 0 ? `${unsaved} score${unsaved === 1 ? " hasn't" : "s haven't"} reached the server yet, but will keep retrying. ` : '') +
+        'Submit this scorecard? Scores will be locked but you can re-open to edit if needed.',
       async () => {
         setIsSubmitting(true);
+        setSubmitError('');
         try {
           const response = await fetch(API_ENDPOINTS.submitScorecard(tournamentId, scorecard.id), {
             method: 'PATCH',
@@ -181,8 +192,9 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
           });
           const data = await response.json();
           if (data.success) setSubmitted(true);
+          else setSubmitError(data.error || 'Could not submit the scorecard. Please try again.');
         } catch (error) {
-          console.error('Error submitting scorecard:', error);
+          setSubmitError('No connection. Please try submitting again.');
         } finally {
           setIsSubmitting(false);
         }
@@ -195,6 +207,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
       'Re-open this scorecard so scores can be edited?',
       async () => {
         setIsSubmitting(true);
+        setSubmitError('');
         try {
           const response = await fetch(API_ENDPOINTS.unsubmitScorecard(tournamentId, scorecard.id), {
             method: 'PATCH',
@@ -202,8 +215,9 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
           });
           const data = await response.json();
           if (data.success) setSubmitted(false);
+          else setSubmitError(data.error || 'Could not re-open the scorecard. Please try again.');
         } catch (error) {
-          console.error('Error re-opening scorecard:', error);
+          setSubmitError('No connection. Please try again.');
         } finally {
           setIsSubmitting(false);
         }
@@ -310,6 +324,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
 
   return (
     <View style={styles.container}>
+      <SaveStatusBanner />
       <ScrollView contentContainerStyle={styles.content}>
 
         {/* Header */}
@@ -527,12 +542,14 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
             const totalScore = getTotalScore(playerId);
             const holesCompleted = getHolesCompleted(playerId);
             const totalStableford = getTotalStableford(playerId);
+            const hasUnsaved = outbox.failedKeys.some(key => key.startsWith(playerKeyPrefix(playerId)));
 
             return (
               <View key={playerId} style={styles.playerCard}>
                 <View style={styles.playerCardTop}>
                   <View style={styles.playerMeta}>
                     <Text style={styles.playerName}>{playerName}</Text>
+                    {hasUnsaved && <Text style={styles.unsavedNote}>⚠ Not saved yet</Text>}
                     {strokesReceived > 0 && (
                       <Text style={styles.strokesNote}>+{strokesReceived} stroke{strokesReceived > 1 ? 's' : ''} this hole</Text>
                     )}
@@ -662,6 +679,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
                   </Text>
                 </TouchableOpacity>
               )}
+              {!!submitError && <Text style={styles.submitErrorText}>{submitError}</Text>}
             </View>
           )}
           </View>
@@ -932,6 +950,12 @@ const styles = StyleSheet.create({
     color: '#e65100',
     marginTop: 3,
   },
+  unsavedNote: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#c62828',
+    marginTop: 3,
+  },
   playerStats: {
     alignItems: 'flex-end',
     gap: 4,
@@ -1085,6 +1109,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 14,
     letterSpacing: 0.5,
+  },
+  submitErrorText: {
+    color: '#c62828',
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 10,
   },
   editButton: {
     borderRadius: 4,

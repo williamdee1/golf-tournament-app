@@ -24,10 +24,26 @@ export default function App() {
   const [sessionRestored, setSessionRestored] = useState(false);
   // Ref so popstate handler always sees latest history
   const screenHistoryRef = useRef<Array<{screen: string, params: any}>>([]);
+  // Tournament ID from a shared link (?tournament=ABC123), opened once the user is logged in
+  const linkedTournamentIdRef = useRef<string | null>(null);
+
+  const openLinkedTournament = () => {
+    const params = { tournamentId: linkedTournamentIdRef.current, tournamentName: '', isExisting: true };
+    linkedTournamentIdRef.current = null;
+    setCurrentScreen('TournamentDetail');
+    setScreenParams(params);
+    try {
+      sessionStorage.setItem('golf_screen', 'TournamentDetail');
+      sessionStorage.setItem('golf_screen_params', JSON.stringify(params));
+    } catch (_) {}
+  };
 
   // Restore session from localStorage on first load
   useEffect(() => {
     if (isWeb) {
+      try {
+        linkedTournamentIdRef.current = new URLSearchParams(window.location.search).get('tournament');
+      } catch (_) {}
       try {
         const storedUser = localStorage.getItem('golf_user');
         const storedToken = localStorage.getItem('golf_token');
@@ -37,7 +53,9 @@ export default function App() {
           // Restore last screen from sessionStorage (survives refresh, not new tab)
           const storedScreen = sessionStorage.getItem('golf_screen');
           const storedParams = sessionStorage.getItem('golf_screen_params');
-          if (storedScreen && storedScreen !== 'login') {
+          if (linkedTournamentIdRef.current) {
+            openLinkedTournament();
+          } else if (storedScreen && storedScreen !== 'login') {
             setCurrentScreen(storedScreen);
             setScreenParams(storedParams ? JSON.parse(storedParams) : {});
           } else {
@@ -50,8 +68,9 @@ export default function App() {
 
     // Push an initial history entry so the first back press is handled by us,
     // not by the browser navigating away from the app.
+    // Also strips any ?tournament= query so a refresh doesn't re-open the link.
     if (isWeb) {
-      window.history.replaceState({ appNav: true }, '');
+      window.history.replaceState({ appNav: true }, '', window.location.pathname);
     }
   }, []);
 
@@ -94,8 +113,12 @@ export default function App() {
     }
     setUser(userData);
     setSessionToken(token);
-    setCurrentScreen('home');
     setScreenHistory([]);
+    if (linkedTournamentIdRef.current) {
+      openLinkedTournament();
+    } else {
+      setCurrentScreen('home');
+    }
   };
 
   const handleLogout = () => {

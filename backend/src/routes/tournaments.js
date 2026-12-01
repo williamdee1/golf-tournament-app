@@ -2,6 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const authRouter = require('./auth');
 const persistence = require('../services/persistence');
+const emailService = require('../services/emailService');
 
 const router = express.Router();
 
@@ -27,6 +28,119 @@ const generateTournamentId = () => {
   return result;
 };
 
+const toIntOrNull = (value) => {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) ? n : null;
+};
+
+const sanitizeHoles = (holes) => (Array.isArray(holes) ? holes : [])
+  .filter(hole => hole && typeof hole === 'object')
+  .map((hole, index) => ({
+    ...hole,
+    number: toIntOrNull(hole.number) || index + 1,
+    par: toIntOrNull(hole.par),
+    handicap: toIntOrNull(hole.handicap)
+  }));
+
+// Courses arrive from the app, so keep only known fields with sane types.
+// The server assigns the id because course ids end up as object keys in scores.
+const sanitizeCourse = (course) => {
+  const holes = sanitizeHoles(course.holes);
+  return {
+    id: crypto.randomBytes(8).toString('hex'),
+    name: String(course.name || 'Unnamed course').slice(0, 120),
+    location: String(course.location || '').slice(0, 120),
+    totalPar: holes.reduce((sum, hole) => sum + (hole.par || 0), 0),
+    holes,
+    tees: Array.isArray(course.tees) ? course.tees : [],
+    url: String(course.url || '').slice(0, 500)
+  };
+};
+
+// Ids and hole numbers from requests are used as object keys, so they must match
+// something that already exists in the tournament.
+const findCourse = (tournament, courseId) => (tournament.courses || []).find(c => c.id === courseId);
+
+const isCourseHole = (course, holeNumber) =>
+  (course.holes || []).some((hole, index) => String(hole.number || index + 1) === String(holeNumber));
+
+const isValidScore = (score) => Number.isInteger(score) && score >= 1 && score <= 20;
+
+// Entering someone else's scores is allowed for the creator, or a player sharing a scorecard on that course
+const canScoreFor = (tournament, user, targetPlayerId, courseId) =>
+  targetPlayerId === user.id ||
+  tournament.createdBy === user.id ||
+  (tournament.scorecards || []).some(sc =>
+    sc.courseId === courseId && sc.playerIds.includes(user.id) && sc.playerIds.includes(targetPlayerId));
+
+// Once a tournament has ended only its creator can still change it (e.g. to fix a mistake)
+const isLockedFor = (tournament, user) => tournament.status === 'completed' && tournament.createdBy !== user.id;
+const LOCKED_ERROR = { error: 'This tournament has ended' };
+
+// Stableford points for one hole (same rules as the app leaderboard)
+const calculateStablefordPoints = (score, holePar, holeHandicap, courseHandicap) => {
+  if (!score || courseHandicap === undefined) return 0;
+  const strokesReceived = Math.floor(courseHandicap / 18) + (holeHandicap <= (courseHandicap % 18) ? 1 : 0);
+  const difference = score - (holePar + strokesReceived);
+  if (difference <= -4) return 6;
+  return Math.max(0, 2 - difference);
+};
+
+// Final standings and stats for the end-of-tournament email.
+// Ranking matches FullLeaderboard: average of each player's best 3 Stableford rounds.
+const buildTournamentSummary = (tournament) => {
+  const courses = tournament.courses || [];
+
+  const standings = (tournament.players || []).map(player => {
+    const rounds = courses.map(course => {
+      const courseScores = tournament.scores?.[player.id]?.[course.id];
+      if (!courseScores) return null;
+      const courseHandicap = tournament.handicaps?.[player.id]?.[course.id] || 0;
+      const round = { courseName: course.name, courseHandicap, points: 0, gross: 0, toPar: 0, birdies: 0, eagles: 0 };
+      (course.holes || []).forEach((hole, holeIndex) => {
+        const holeScore = courseScores[hole.number || (holeIndex + 1)];
+        if (typeof holeScore !== 'number') return;
+        round.points += calculateStablefordPoints(holeScore, hole.par, hole.handicap, courseHandicap);
+        round.gross += holeScore;
+        round.toPar += holeScore - hole.par;
+        if (holeScore < hole.par) round.birdies += 1;
+        if (holeScore <= hole.par - 2) round.eagles += 1;
+      });
+      return round;
+    });
+
+    const played = rounds.filter(Boolean);
+    const top3 = played.map(r => r.points).sort((a, b) => b - a).slice(0, 3);
+    const sum = (key) => played.reduce((s, r) => s + r[key], 0);
+
+    return {
+      username: player.username,
+      rounds,
+      top3Avg: top3.length > 0 ? top3.reduce((s, v) => s + v, 0) / top3.length : 0,
+      totalPoints: sum('points'),
+      birdies: sum('birdies'),
+      eagles: sum('eagles'),
+      toPar: played.length > 0 ? sum('toPar') : null
+    };
+  }).sort((a, b) => b.top3Avg - a.top3Avg);
+
+  const allRounds = standings.flatMap(s => s.rounds.filter(Boolean).map(r => ({ ...r, username: s.username })));
+  const bestRound = allRounds.reduce((best, r) => (!best || r.points > best.points ? r : best), null);
+  const mostBirdies = standings.reduce((best, s) => (!best || s.birdies > best.birdies ? s : best), null);
+
+  return {
+    courses: courses.map(course => ({
+      name: course.name,
+      totalPar: course.totalPar,
+      teeName: tournament.courseSettings?.[course.id]?.selectedTee?.name || course.tees?.[0]?.name || null
+    })),
+    standings,
+    bestRound,
+    mostBirdies: mostBirdies && mostBirdies.birdies > 0 ? mostBirdies : null,
+    totalEagles: standings.reduce((s, p) => s + p.eagles, 0)
+  };
+};
+
 // Create new tournament
 router.post('/', authRouter.authenticateUser, (req, res) => {
   try {
@@ -43,7 +157,7 @@ router.post('/', authRouter.authenticateUser, (req, res) => {
     const newTournament = {
       id: tournamentId,
       name: name.trim(),
-      courses: Array.isArray(courses) ? courses : [],
+      courses: Array.isArray(courses) ? courses.filter(c => c && typeof c === 'object').map(sanitizeCourse) : [],
       createdBy: user.id,
       createdByName: user.username,
       createdAt: new Date().toISOString(),
@@ -273,7 +387,7 @@ router.post('/:id/courses', authRouter.authenticateUser, (req, res) => {
     const { course } = req.body;
     const user = req.user;
 
-    if (!course) {
+    if (!course || typeof course !== 'object') {
       return res.status(400).json({
         error: 'Course data is required'
       });
@@ -296,15 +410,18 @@ router.post('/:id/courses', authRouter.authenticateUser, (req, res) => {
       });
     }
 
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
+
     // Add course to tournament
-    tournaments[tournamentIndex].courses.push(course);
+    const newCourse = sanitizeCourse(course);
+    tournaments[tournamentIndex].courses.push(newCourse);
     saveTournaments();
 
-    console.log(`✅ Course "${course.name}" added to tournament: ${tournament.name} (ID: ${id}) by ${user.username}`);
+    console.log(`✅ Course "${newCourse.name}" added to tournament: ${tournament.name} (ID: ${id}) by ${user.username}`);
 
     res.json({
       success: true,
-      message: `Course "${course.name}" added to tournament`,
+      message: `Course "${newCourse.name}" added to tournament`,
       tournament: tournaments[tournamentIndex]
     });
 
@@ -339,6 +456,8 @@ router.delete('/:id/courses/:courseId', authRouter.authenticateUser, (req, res) 
         error: 'You are not part of this tournament'
       });
     }
+
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
 
     // Remove course from tournament
     const courseIndex = tournaments[tournamentIndex].courses.findIndex(c => c.id === courseId);
@@ -387,14 +506,17 @@ router.put('/:id/courses/:courseId', authRouter.authenticateUser, (req, res) => 
       return res.status(403).json({ error: 'You are not part of this tournament' });
     }
 
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
+
     const courseIndex = tournament.courses.findIndex(c => c.id === courseId);
     if (courseIndex === -1) {
       return res.status(404).json({ error: 'Course not found in tournament' });
     }
 
     if (Array.isArray(holes)) {
-      tournaments[tournamentIndex].courses[courseIndex].holes = holes;
-      const totalPar = holes.reduce((sum, hole) => sum + (hole.par || 0), 0);
+      const cleanHoles = sanitizeHoles(holes);
+      tournaments[tournamentIndex].courses[courseIndex].holes = cleanHoles;
+      const totalPar = cleanHoles.reduce((sum, hole) => sum + (hole.par || 0), 0);
       tournaments[tournamentIndex].courses[courseIndex].totalPar = totalPar;
       saveTournaments();
     }
@@ -473,6 +595,72 @@ router.delete('/:id', authRouter.authenticateUser, (req, res) => {
   }
 });
 
+// Caps result emails per user so the endpoint can't be used to send spam
+const EMAILS_PER_USER_PER_HOUR = 5;
+const recentEmailSends = new Map(); // userId -> send timestamps
+
+// End tournament and email the final results (creator only).
+// Calling it again on a completed tournament just resends the email.
+router.post('/:id/end', authRouter.authenticateUser, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { email } = req.body;
+    const user = req.user;
+
+    const tournamentIndex = tournaments.findIndex(t => t.id === id);
+    if (tournamentIndex === -1) {
+      return res.status(404).json({ error: 'Tournament not found' });
+    }
+
+    const tournament = tournaments[tournamentIndex];
+
+    if (tournament.createdBy !== user.id) {
+      return res.status(403).json({ error: 'Only the tournament creator can end this tournament' });
+    }
+
+    const recipient = typeof email === 'string' ? email.trim() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      return res.status(400).json({ error: 'Please enter a valid email address' });
+    }
+
+    const now = Date.now();
+    const sends = (recentEmailSends.get(user.id) || []).filter(sentAt => now - sentAt < 60 * 60 * 1000);
+    if (sends.length >= EMAILS_PER_USER_PER_HOUR) {
+      return res.status(429).json({ error: 'Too many emails sent recently. Please try again in an hour.' });
+    }
+    recentEmailSends.set(user.id, [...sends, now]);
+
+    if (tournament.status !== 'completed') {
+      tournaments[tournamentIndex].status = 'completed';
+      tournaments[tournamentIndex].endedAt = new Date().toISOString();
+      saveTournaments();
+      console.log(`🏁 Tournament ended: ${tournament.name} (ID: ${id}) by ${user.username}`);
+    }
+
+    // Only the configured APP_URL is used, so nobody can put their own link in the email
+    const baseUrl = (process.env.APP_URL || '').replace(/\/+$/, '');
+    const tournamentUrl = baseUrl ? `${baseUrl}/?tournament=${tournament.id}` : null;
+
+    const result = await emailService.sendTournamentSummaryEmail(
+      recipient,
+      tournaments[tournamentIndex],
+      buildTournamentSummary(tournaments[tournamentIndex]),
+      tournamentUrl
+    );
+
+    res.json({
+      success: true,
+      tournament: tournaments[tournamentIndex],
+      emailSent: result.success,
+      emailError: result.success ? undefined : result.error
+    });
+
+  } catch (error) {
+    console.error('❌ End tournament error:', error);
+    res.status(500).json({ error: 'Failed to end tournament', message: error.message });
+  }
+});
+
 // Set tee selection for a course (creator only)
 router.put('/:id/courses/:courseId/tee', authRouter.authenticateUser, (req, res) => {
   try {
@@ -540,8 +728,8 @@ router.put('/:id/courses/:courseId/tee', authRouter.authenticateUser, (req, res)
   }
 });
 
-// Save course handicap for a player (any tournament participant, optionally for another player)
-router.put('/:id/handicap/:courseId', authRouter.authenticateUser, (req, res) => {
+// Save course handicap for a player (yourself, or a player on your group scorecard; the creator can set anyone's)
+router.put('/:id/handicap/:courseId', authRouter.authenticateUser, async (req, res) => {
   try {
     const { id, courseId } = req.params;
     const { courseHandicap, targetPlayerId } = req.body;
@@ -559,6 +747,10 @@ router.put('/:id/handicap/:courseId', authRouter.authenticateUser, (req, res) =>
     if (!isPlayer) {
       return res.status(403).json({ error: 'You are not part of this tournament' });
     }
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
+    if (!findCourse(tournament, courseId)) {
+      return res.status(404).json({ error: 'Course not found in tournament' });
+    }
 
     // Determine which player's handicap to save
     let playerId = user.id;
@@ -568,6 +760,9 @@ router.put('/:id/handicap/:courseId', authRouter.authenticateUser, (req, res) =>
         return res.status(400).json({ error: 'Target player not in tournament' });
       }
       playerId = targetPlayerId;
+    }
+    if (!canScoreFor(tournament, user, playerId, courseId)) {
+      return res.status(403).json({ error: 'You can only change handicaps for players in your group' });
     }
 
     // Validate handicap
@@ -581,7 +776,9 @@ router.put('/:id/handicap/:courseId', authRouter.authenticateUser, (req, res) =>
 
     // Save the course handicap
     tournaments[tournamentIndex].handicaps[playerId][courseId] = courseHandicap;
-    saveTournaments();
+    if (!(await saveTournaments())) {
+      return res.status(500).json({ error: 'Failed to save course handicap' });
+    }
 
     console.log(`✅ Course handicap saved: handicap ${courseHandicap} for player ${playerId} in tournament ${id}`);
 
@@ -611,6 +808,8 @@ router.post('/:id/scorecards', authRouter.authenticateUser, (req, res) => {
     const isPlayer = tournament.players.some(p => p.id === user.id);
     if (!isPlayer) return res.status(403).json({ error: 'You are not part of this tournament' });
 
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
+
     const course = tournament.courses.find(c => c.id === courseId);
     if (!course) return res.status(404).json({ error: 'Course not found in tournament' });
 
@@ -618,7 +817,10 @@ router.post('/:id/scorecards', authRouter.authenticateUser, (req, res) => {
       ? playerIds.map(pid => tournament.players.find(p => p.id === pid)).filter(Boolean)
       : [];
 
-    const guests = Array.isArray(guestPlayers) ? guestPlayers : [];
+    // Guest ids are made by the app ("guest_" + random) and become keys in guestScores
+    const guests = (Array.isArray(guestPlayers) ? guestPlayers : [])
+      .filter(g => g && /^guest_[a-z0-9]{1,16}$/.test(g.id) && typeof g.name === 'string' && g.name.trim())
+      .map(g => ({ id: g.id, name: g.name.trim().slice(0, 40) }));
 
     if (validPlayers.length === 0 && guests.length === 0) {
       return res.status(400).json({ error: 'At least one player is required' });
@@ -660,28 +862,64 @@ router.post('/:id/scorecards', authRouter.authenticateUser, (req, res) => {
   }
 });
 
+// Finds a scorecard and checks the user may edit its guests (scorecard players or the creator).
+// Sends the error response and returns null if not.
+const findEditableGuestScorecard = (req, res) => {
+  const { id, scorecardId } = req.params;
+  const { guestId } = req.body;
+  const user = req.user;
+  const fail = (status, body) => {
+    res.status(status).json(body);
+    return null;
+  };
+
+  const tournament = tournaments.find(t => t.id === id);
+  if (!tournament) return fail(404, { error: 'Tournament not found' });
+
+  const isPlayer = tournament.players.some(p => p.id === user.id);
+  if (!isPlayer) return fail(403, { error: 'You are not part of this tournament' });
+  if (isLockedFor(tournament, user)) return fail(403, LOCKED_ERROR);
+
+  const sc = (tournament.scorecards || []).find(s => s.id === scorecardId);
+  if (!sc) return fail(404, { error: 'Scorecard not found' });
+  if (!sc.playerIds.includes(user.id) && tournament.createdBy !== user.id) {
+    return fail(403, { error: 'Only players on this scorecard can edit it' });
+  }
+  if (!(sc.guestPlayers || []).some(g => g.id === guestId)) {
+    return fail(400, { error: 'Guest player not on this scorecard' });
+  }
+  return { tournament, sc };
+};
+
 // Save a guest player's score on a hole
-router.put('/:id/scorecards/:scorecardId/guest-score/:holeNumber', authRouter.authenticateUser, (req, res) => {
+router.put('/:id/scorecards/:scorecardId/guest-score/:holeNumber', authRouter.authenticateUser, async (req, res) => {
   try {
-    const { id, scorecardId, holeNumber } = req.params;
+    const { holeNumber } = req.params;
     const { guestId, score } = req.body;
-    const user = req.user;
 
-    const tournamentIndex = tournaments.findIndex(t => t.id === id);
-    if (tournamentIndex === -1) return res.status(404).json({ error: 'Tournament not found' });
+    const found = findEditableGuestScorecard(req, res);
+    if (!found) return;
+    const { tournament, sc } = found;
 
-    const tournament = tournaments[tournamentIndex];
-    const isPlayer = tournament.players.some(p => p.id === user.id);
-    if (!isPlayer) return res.status(403).json({ error: 'You are not part of this tournament' });
+    const course = findCourse(tournament, sc.courseId);
+    if (!course || !isCourseHole(course, holeNumber)) {
+      return res.status(400).json({ error: 'Invalid hole' });
+    }
+    // A null score clears the hole
+    if (score !== null && !isValidScore(score)) {
+      return res.status(400).json({ error: 'Invalid score value' });
+    }
 
-    const scorecardIndex = (tournament.scorecards || []).findIndex(s => s.id === scorecardId);
-    if (scorecardIndex === -1) return res.status(404).json({ error: 'Scorecard not found' });
-
-    const sc = tournaments[tournamentIndex].scorecards[scorecardIndex];
     if (!sc.guestScores) sc.guestScores = {};
     if (!sc.guestScores[guestId]) sc.guestScores[guestId] = {};
-    sc.guestScores[guestId][holeNumber] = score;
-    saveTournaments();
+    if (score === null) {
+      delete sc.guestScores[guestId][holeNumber];
+    } else {
+      sc.guestScores[guestId][holeNumber] = score;
+    }
+    if (!(await saveTournaments())) {
+      return res.status(500).json({ error: 'Failed to save guest score' });
+    }
 
     res.json({ success: true });
   } catch (error) {
@@ -690,26 +928,23 @@ router.put('/:id/scorecards/:scorecardId/guest-score/:holeNumber', authRouter.au
 });
 
 // Save a guest player's course handicap
-router.put('/:id/scorecards/:scorecardId/guest-handicap', authRouter.authenticateUser, (req, res) => {
+router.put('/:id/scorecards/:scorecardId/guest-handicap', authRouter.authenticateUser, async (req, res) => {
   try {
-    const { id, scorecardId } = req.params;
     const { guestId, courseHandicap } = req.body;
-    const user = req.user;
 
-    const tournamentIndex = tournaments.findIndex(t => t.id === id);
-    if (tournamentIndex === -1) return res.status(404).json({ error: 'Tournament not found' });
+    const found = findEditableGuestScorecard(req, res);
+    if (!found) return;
+    const { sc } = found;
 
-    const tournament = tournaments[tournamentIndex];
-    const isPlayer = tournament.players.some(p => p.id === user.id);
-    if (!isPlayer) return res.status(403).json({ error: 'You are not part of this tournament' });
+    if (typeof courseHandicap !== 'number' || courseHandicap < 0 || courseHandicap > 54) {
+      return res.status(400).json({ error: 'Invalid course handicap value' });
+    }
 
-    const scorecardIndex = (tournament.scorecards || []).findIndex(s => s.id === scorecardId);
-    if (scorecardIndex === -1) return res.status(404).json({ error: 'Scorecard not found' });
-
-    const sc = tournaments[tournamentIndex].scorecards[scorecardIndex];
     if (!sc.guestHandicaps) sc.guestHandicaps = {};
     sc.guestHandicaps[guestId] = courseHandicap;
-    saveTournaments();
+    if (!(await saveTournaments())) {
+      return res.status(500).json({ error: 'Failed to save guest handicap' });
+    }
 
     res.json({ success: true });
   } catch (error) {
@@ -738,6 +973,7 @@ router.delete('/:id/scorecards/:scorecardId', authRouter.authenticateUser, (req,
     if (scorecard.createdBy !== user.id && tournament.createdBy !== user.id) {
       return res.status(403).json({ error: 'Only the scorecard creator can delete it' });
     }
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
 
     tournaments[tournamentIndex].scorecards.splice(scorecardIndex, 1);
     saveTournaments();
@@ -772,6 +1008,7 @@ router.patch('/:id/scorecards/:scorecardId/submit', authRouter.authenticateUser,
     if (!isInScorecard && tournament.createdBy !== user.id) {
       return res.status(403).json({ error: 'Only scorecard players can submit it' });
     }
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
 
     tournaments[tournamentIndex].scorecards[scorecardIndex].submitted = true;
     saveTournaments();
@@ -807,6 +1044,7 @@ router.patch('/:id/scorecards/:scorecardId/unsubmit', authRouter.authenticateUse
     if (!isInScorecard && tournament.createdBy !== user.id) {
       return res.status(403).json({ error: 'Only scorecard players can edit it' });
     }
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
 
     tournaments[tournamentIndex].scorecards[scorecardIndex].submitted = false;
     saveTournaments();
@@ -820,8 +1058,9 @@ router.patch('/:id/scorecards/:scorecardId/unsubmit', authRouter.authenticateUse
   }
 });
 
-// Save score for a hole (any tournament participant, optionally for another player)
-router.put('/:id/scores/:courseId/:holeNumber', authRouter.authenticateUser, (req, res) => {
+// Save score for a hole (yourself, or a player on your group scorecard; the creator can score anyone).
+// A null score clears the hole.
+router.put('/:id/scores/:courseId/:holeNumber', authRouter.authenticateUser, async (req, res) => {
   try {
     const { id, courseId, holeNumber } = req.params;
     const { score, targetPlayerId } = req.body;
@@ -851,9 +1090,21 @@ router.put('/:id/scores/:courseId/:holeNumber', authRouter.authenticateUser, (re
       playerId = targetPlayerId;
       playerName = targetPlayer.username;
     }
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
+
+    const course = findCourse(tournament, courseId);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found in tournament' });
+    }
+    if (!isCourseHole(course, holeNumber)) {
+      return res.status(400).json({ error: 'Invalid hole' });
+    }
+    if (!canScoreFor(tournament, user, playerId, courseId)) {
+      return res.status(403).json({ error: 'You can only enter scores for players in your group' });
+    }
 
     // Validate score
-    if (typeof score !== 'number' || score < 1 || score > 20) {
+    if (score !== null && !isValidScore(score)) {
       return res.status(400).json({ error: 'Invalid score value' });
     }
 
@@ -863,8 +1114,14 @@ router.put('/:id/scores/:courseId/:holeNumber', authRouter.authenticateUser, (re
     if (!tournaments[tournamentIndex].scores[playerId][courseId]) tournaments[tournamentIndex].scores[playerId][courseId] = {};
 
     // Save the score
-    tournaments[tournamentIndex].scores[playerId][courseId][holeNumber] = score;
-    saveTournaments();
+    if (score === null) {
+      delete tournaments[tournamentIndex].scores[playerId][courseId][holeNumber];
+    } else {
+      tournaments[tournamentIndex].scores[playerId][courseId][holeNumber] = score;
+    }
+    if (!(await saveTournaments())) {
+      return res.status(500).json({ error: 'Failed to save score' });
+    }
 
     console.log(`✅ Score saved: ${playerName} scored ${score} on hole ${holeNumber} of course ${courseId} in tournament ${id}`);
 

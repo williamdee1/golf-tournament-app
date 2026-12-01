@@ -56,3 +56,6 @@ CLAUDE.md
 
 # Persisted data (local dev only)
 backend/data/
+
+# Data backups (contain user passwords)
+backups/
