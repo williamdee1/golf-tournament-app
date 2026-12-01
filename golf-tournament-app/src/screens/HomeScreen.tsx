@@ -345,8 +345,8 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Link Your Old Account</Text>
             <Text style={styles.modalSubtitle}>
-              Enter the username and password you used before. From now on this sign-in opens that account, with all
-              its tournaments and scores, and this new empty account ({user?.username}) is removed.
+              Enter the username and password you used before. From now on this sign-in opens that account. Any
+              tournaments and scores on this new account ({user?.username}) move over to it, and this account is removed.
             </Text>
             <TextInput
               style={styles.linkInput}

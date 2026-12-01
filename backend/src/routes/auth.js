@@ -381,10 +381,9 @@ const authenticateUser = (req, res, next) => {
   next();
 };
 
-// For someone who signed in with Google/Apple and created a new account instead of choosing
-// "Link it": moves this sign-in onto their old username/password account, deletes the new
-// account and switches the session over. Only an account that isn't in any tournament can be
-// merged away, so no scores are lost.
+// For someone who signed in with Google/Apple and created a new account instead of linking their
+// old one: moves this sign-in, and everything the new account has in tournaments, onto their old
+// username/password account, deletes the new account and switches the session over.
 router.post('/link-existing', authenticateUser, (req, res) => {
   try {
     const { username, password } = req.body;
@@ -404,14 +403,21 @@ router.post('/link-existing', authenticateUser, (req, res) => {
     if (target.id === current.id) {
       return res.status(400).json({ error: 'You are already signed in to that account' });
     }
-    if ((current.tournaments || []).length > 0) {
-      return res.status(409).json({ error: 'This login is already in a tournament. Delete or leave its tournaments first, then try again.' });
-    }
     const clash = providers.find(provider => target.authProviders?.[provider]);
     if (clash) {
       return res.status(409).json({ error: `That account is already linked to a different ${socialProviders[clash].label} account` });
     }
 
+    // Required here rather than at the top because tournaments.js requires this file
+    const tournamentRoutes = require('./tournaments');
+    const conflict = tournamentRoutes.findScoreConflict(current.id, target.id);
+    if (conflict) {
+      return res.status(409).json({
+        error: `Both accounts have scores for the same course in ${conflict.name}, so they can't be merged automatically`
+      });
+    }
+
+    tournamentRoutes.transferTournaments(current, target);
     target.authProviders = { ...target.authProviders, ...current.authProviders };
     users.splice(users.indexOf(current), 1);
     for (const token of Object.keys(sessions)) {
@@ -425,7 +431,7 @@ router.post('/link-existing', authenticateUser, (req, res) => {
       createdAt: new Date().toISOString()
     };
 
-    console.log(`🔗 ${providers.join(', ')} sign-in moved from ${current.username} to ${target.username}; ${current.username} removed`);
+    console.log(`🔗 ${providers.join(', ')} sign-in and tournaments moved from ${current.username} to ${target.username}; ${current.username} removed`);
 
     res.json({
       success: true,

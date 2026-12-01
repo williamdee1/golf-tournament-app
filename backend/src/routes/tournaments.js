@@ -210,6 +210,58 @@ const getPastCourses = (tournament) => {
     });
 };
 
+const isPlayerIn = (tournament, userId) => tournament.players.some(p => p.id === userId);
+
+// A tournament where both accounts have scores on the same course, so merging them would lose a round
+const findScoreConflict = (fromId, toId) => tournaments.find(t =>
+  t.scores?.[fromId] && t.scores?.[toId] &&
+  Object.keys(t.scores[fromId]).some(courseId => t.scores[toId][courseId]));
+
+// Hands everything one account has in tournaments (places, scores, handicaps, scorecards and
+// ownership) to another. Used when a new Google/Apple login is merged into someone's old account.
+// Where both accounts are in a tournament, the old account's handicaps win; callers check
+// findScoreConflict first so no scores are lost.
+const transferTournaments = (from, to) => {
+  tournaments.filter(t => isPlayerIn(t, from.id)).forEach(t => {
+    if (isPlayerIn(t, to.id)) {
+      t.players = t.players.filter(p => p.id !== from.id);
+    } else {
+      const entry = t.players.find(p => p.id === from.id);
+      entry.id = to.id;
+      entry.username = to.username;
+      addToUserTournaments(to.id, t.id, t.createdBy === from.id ? 'creator' : 'player');
+    }
+
+    if (t.createdBy === from.id) {
+      t.createdBy = to.id;
+      t.createdByName = to.username;
+      t.players.forEach(p => { if (p.id === to.id) p.isCreator = true; });
+    }
+
+    for (const key of ['scores', 'handicaps']) {
+      if (!t[key]?.[from.id]) continue;
+      t[key][to.id] = { ...t[key][from.id], ...t[key][to.id] };
+      delete t[key][from.id];
+    }
+
+    (t.scorecards || []).forEach(sc => {
+      if (sc.playerIds.includes(from.id)) {
+        sc.playerIds = [...new Set(sc.playerIds.map(id => (id === from.id ? to.id : id)))];
+        delete sc.playerNames[from.id];
+        sc.playerNames[to.id] = to.username;
+      }
+      if (sc.createdBy === from.id) {
+        sc.createdBy = to.id;
+        sc.createdByName = to.username;
+      }
+    });
+  });
+  saveTournaments();
+};
+
+router.findScoreConflict = findScoreConflict;
+router.transferTournaments = transferTournaments;
+
 // Create new tournament
 router.post('/', authRouter.authenticateUser, (req, res) => {
   try {
