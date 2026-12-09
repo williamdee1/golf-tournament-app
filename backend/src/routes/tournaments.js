@@ -112,6 +112,11 @@ const sanitizeSideGame = (sideGame, playerIds) => {
       const team = sideGame.teamAssignments?.[playerId];
       if (team === 0 || team === 1) teamAssignments[playerId] = team;
     }
+    if (sideGame.type === 'match') {
+      // Handicap allowance for the match, as a percentage (100 = full handicaps)
+      const allowance = [100, 90, 85, 75].includes(sideGame.allowance) ? sideGame.allowance : 100;
+      return { type: 'match', teamAssignments, allowance };
+    }
     return { type: sideGame.type, teamAssignments };
   }
   return null;

@@ -6,7 +6,7 @@ import { colors, fonts, radius, shadow } from '../theme';
 import { AppNavigation, AppRoute } from '../navigation/types';
 import { API_ENDPOINTS } from '../config/api';
 import { showAlert, confirmAction } from '../utils/notify';
-import { playerStandings, formatOf, formatValue, describeFormat, countedText, TournamentFormat } from '../utils/scoring';
+import { playerStandings, formatOf, formatValue, describeFormat, countedText, TournamentFormat, MATCH_ALLOWANCES } from '../utils/scoring';
 import FormatPicker from '../components/FormatPicker';
 
 type Props = {
@@ -51,6 +51,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
   const [guestNameInput, setGuestNameInput] = useState('');
   const [sideGameType, setSideGameType] = useState<'none' | 'topX' | 'team' | 'match'>('none');
   const [topXValue, setTopXValue] = useState<1 | 2 | 3>(1);
+  const [matchAllowance, setMatchAllowance] = useState(100);
   const [teamAssignments, setTeamAssignments] = useState<{[playerId: string]: 0 | 1}>({});
   // The course whose scorecards and actions are showing, and whether the creator's course controls are showing
   const [expandedCourseId, setExpandedCourseId] = useState<string | null>(null);
@@ -355,6 +356,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
     setGuestNameInput('');
     setSideGameType('none');
     setTopXValue(1);
+    setMatchAllowance(100);
     setTeamAssignments({});
   };
 
@@ -370,8 +372,10 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
     }
     const sideGame = sideGameType === 'topX'
       ? { type: 'topX', x: topXValue }
-      : sideGameType === 'team' || sideGameType === 'match'
-      ? { type: sideGameType, teamAssignments }
+      : sideGameType === 'match'
+      ? { type: 'match', teamAssignments, allowance: matchAllowance }
+      : sideGameType === 'team'
+      ? { type: 'team', teamAssignments }
       : null;
     try {
       const response = await fetch(API_ENDPOINTS.createScorecard(tid), {
@@ -1377,6 +1381,22 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                       <Text style={styles.sideGameMatchNote}>
                         One a side for singles, two a side for better ball. Lower net score wins each hole. Anyone without a side sits the match out (tap again to clear).
                       </Text>
+                    )}
+                    {sideGameType === 'match' && (
+                      <>
+                        <Text style={styles.sideGameConfigLabel}>HANDICAP ALLOWANCE</Text>
+                        <View style={[styles.sideGameXRow, { marginBottom: 12 }]}>
+                          {MATCH_ALLOWANCES.map(pct => (
+                            <TouchableOpacity
+                              key={pct}
+                              style={[styles.sideGameXBtn, matchAllowance === pct && styles.sideGameXBtnSelected]}
+                              onPress={() => setMatchAllowance(pct)}
+                            >
+                              <Text style={[styles.sideGameXBtnText, matchAllowance === pct && styles.sideGameXBtnTextSelected]}>{pct}%</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      </>
                     )}
                     {[...scorecardSelectedPlayers.map((id: string) => ({
                       id,

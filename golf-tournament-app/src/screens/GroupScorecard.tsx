@@ -9,7 +9,7 @@ import ScoreMark from '../components/ScoreMark';
 import RoundCard from '../components/RoundCard';
 import { HeaderButton, Icon } from '../components/ui';
 import { confirmAction } from '../utils/notify';
-import { holeNumberOf, isScored, pickupScore, roundStats, scoreLook, stablefordPoints, strokesReceived, formatOf, formatToPar, TournamentFormat, DEFAULT_FORMAT, matchPlay, describeMatch } from '../utils/scoring';
+import { holeNumberOf, isScored, pickupScore, roundStats, scoreLook, stablefordPoints, strokesReceived, formatOf, formatToPar, TournamentFormat, DEFAULT_FORMAT, matchPlay, describeMatch, MATCH_ALLOWANCES } from '../utils/scoring';
 import { colors, fonts, radius, shadow, stripes } from '../theme';
 
 // One-tap scores, relative to par
@@ -64,6 +64,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
   const [draftGuestName, setDraftGuestName] = useState('');
   const [draftSideGame, setDraftSideGame] = useState<'none' | 'topX' | 'team' | 'match'>('none');
   const [draftTopX, setDraftTopX] = useState<1 | 2 | 3>(1);
+  const [draftAllowance, setDraftAllowance] = useState(100);
   // Team / side for each player: 0 = A, 1 = B, -1 = not in the match (match play only)
   const [draftTeams, setDraftTeams] = useState<{ [playerId: string]: 0 | 1 | -1 }>({});
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -294,6 +295,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     const sideGame = scorecard.sideGame;
     setDraftSideGame(sideGame?.type === 'topX' || sideGame?.type === 'team' || sideGame?.type === 'match' ? sideGame.type : 'none');
     setDraftTopX(sideGame?.x || 1);
+    setDraftAllowance(sideGame?.allowance || 100);
     // In a match, a player without a side is sitting it out
     setDraftTeams(sideGame?.type === 'match'
       ? Object.fromEntries(playerIds.map(id => [id, sideGame.teamAssignments?.[id] ?? -1]))
@@ -346,7 +348,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
       : draftSideGame === 'team'
       ? { type: 'team', teamAssignments: Object.fromEntries(draftMemberIds.map(id => [id, draftTeams[id] === 1 ? 1 : 0])) }
       : draftSideGame === 'match'
-      ? { type: 'match', teamAssignments: Object.fromEntries(draftMemberIds.filter(id => draftTeams[id] === 0 || draftTeams[id] === 1).map(id => [id, draftTeams[id]])) }
+      ? { type: 'match', allowance: draftAllowance, teamAssignments: Object.fromEntries(draftMemberIds.filter(id => draftTeams[id] === 0 || draftTeams[id] === 1).map(id => [id, draftTeams[id]])) }
       : null;
     try {
       const response = await fetch(API_ENDPOINTS.updateScorecard(tournamentId, scorecard.id), {
@@ -425,7 +427,8 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     const sideB = playerIds.filter(id => assignments[id] === 1);
     const nameA = sideA.map(nameOf).join(' & ') || 'Side A';
     const nameB = sideB.map(nameOf).join(' & ') || 'Side B';
-    const match = matchPlay(holes, sideA, sideB, scores, handicaps);
+    const allowance = scorecard.sideGame.allowance || 100;
+    const match = matchPlay(holes, sideA, sideB, scores, handicaps, allowance);
     const leadText = (lead: number) => (lead === 0 ? 'AS' : `${lead > 0 ? 'A' : 'B'} ${Math.abs(lead)} up`);
 
     return (
@@ -433,7 +436,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
         <Text style={styles.panelTitle}>Match play</Text>
         <Text style={styles.panelSub}>
           {sideA.length > 1 || sideB.length > 1 ? 'Best net score on each side wins the hole. ' : 'Lower net score wins the hole. '}
-          Strokes are the handicap difference from the lowest in the match. Counts every hole played, including those before the game was added.
+          {allowance < 100 ? `Handicaps at ${allowance}%, then strokes` : 'Strokes'} are the difference from the lowest in the match. Counts every hole played, including those before the game was added.
         </Text>
         <View style={styles.matchCard}>
           <Text style={styles.matchStatus}>{describeMatch(match, nameA, nameB)}</Text>
@@ -951,7 +954,18 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
               {(draftSideGame === 'team' || draftSideGame === 'match') && (
                 <View style={styles.sideGameOptions}>
                   {draftSideGame === 'match' && (
-                    <Text style={styles.sheetNote}>One a side for a singles match, two a side for better ball. Anyone "Out" isn't in the match.</Text>
+                    <>
+                      <Text style={styles.sheetNote}>One a side for a singles match, two a side for better ball. Anyone "Out" isn't in the match.</Text>
+                      <Text style={styles.allowanceLabel}>HANDICAP ALLOWANCE</Text>
+                      <View style={styles.choiceRow}>
+                        {MATCH_ALLOWANCES.map(pct => (
+                          <TouchableOpacity key={pct} style={[styles.choice, draftAllowance === pct && styles.choiceSelected]} onPress={() => setDraftAllowance(pct)}>
+                            <Text style={[styles.choiceText, draftAllowance === pct && styles.choiceTextSelected]}>{pct}%</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                      <Text style={styles.sheetNote}>90% is usual for better ball. Strokes are then the difference from the lowest in the match.</Text>
+                    </>
                   )}
                   {draftMemberIds.map(id => {
                     const side = draftTeams[id] ?? 0;
@@ -1731,6 +1745,13 @@ const styles = StyleSheet.create({
   },
   choiceTextSelected: {
     color: colors.cream,
+  },
+  allowanceLabel: {
+    fontSize: 11,
+    letterSpacing: 2,
+    fontWeight: '600',
+    color: colors.muted,
+    marginTop: 10,
   },
   choiceGrid: {
     flexDirection: 'row',

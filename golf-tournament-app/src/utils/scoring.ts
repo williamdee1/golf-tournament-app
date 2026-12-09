@@ -200,6 +200,8 @@ export const scoreLook = (score: number, par: number): ScoreLook => {
 // Side A against side B, hole by hole: the lower net score wins the hole (with two or more on a side,
 // each side's best net score counts). Handicaps play off the lowest in the match, as usual in match
 // play: that player gets no strokes, everyone else gets the difference on the hardest holes.
+// An allowance (e.g. 90%) scales every handicap first, rounded to the nearest whole stroke.
+export const MATCH_ALLOWANCES = [100, 90, 85, 75];
 export type MatchHole = {
   holeNumber: number;
   par: number | null | undefined;
@@ -223,13 +225,15 @@ export const matchPlay = (
   sideB: string[],
   scores: { [playerId: string]: HoleScores | undefined },
   handicaps: { [playerId: string]: number | undefined },
+  allowance = 100,
 ): MatchResult => {
   const players = [...sideA, ...sideB];
-  const lowest = players.length > 0 ? Math.min(...players.map(id => handicaps[id] ?? 0)) : 0;
+  const playing = (id: string) => Math.round(((handicaps[id] ?? 0) * allowance) / 100);
+  const lowest = players.length > 0 ? Math.min(...players.map(playing)) : 0;
   const bestNet = (side: string[], hole: Hole, number: number) => {
     const nets = side
       .filter(id => isScored(scores[id]?.[number]))
-      .map(id => (scores[id]![number] as number) - strokesReceived((handicaps[id] ?? 0) - lowest, hole.handicap));
+      .map(id => (scores[id]![number] as number) - strokesReceived(playing(id) - lowest, hole.handicap));
     return nets.length > 0 ? Math.min(...nets) : null;
   };
 
