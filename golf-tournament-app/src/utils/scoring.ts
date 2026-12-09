@@ -195,3 +195,76 @@ export const scoreLook = (score: number, par: number): ScoreLook => {
   if (diff === 1) return { label: 'Bogey', fill: '#3E5F8A', text: '#FFFFFF', color: '#3E5F8A' };
   return { label: diff === 2 ? 'Double' : `+${diff}`, fill: '#1F3350', text: '#FFFFFF', color: '#1F3350' };
 };
+
+// ── Match play side game ─────────────────────────────────────────────────────
+// Side A against side B, hole by hole: the lower net score wins the hole (with two or more on a side,
+// each side's best net score counts). Handicaps play off the lowest in the match, as usual in match
+// play: that player gets no strokes, everyone else gets the difference on the hardest holes.
+export type MatchHole = {
+  holeNumber: number;
+  par: number | null | undefined;
+  netA: number | null;
+  netB: number | null;
+  winner: 'A' | 'B' | 'halved' | null; // null until everyone in the match has a score
+  lead: number; // after this hole: positive = side A up
+};
+
+export type MatchResult = {
+  holes: MatchHole[];
+  lead: number;
+  played: number;
+  remaining: number;
+  finished: boolean; // won before the last hole, or every hole played
+};
+
+export const matchPlay = (
+  holes: Hole[],
+  sideA: string[],
+  sideB: string[],
+  scores: { [playerId: string]: HoleScores | undefined },
+  handicaps: { [playerId: string]: number | undefined },
+): MatchResult => {
+  const players = [...sideA, ...sideB];
+  const lowest = players.length > 0 ? Math.min(...players.map(id => handicaps[id] ?? 0)) : 0;
+  const bestNet = (side: string[], hole: Hole, number: number) => {
+    const nets = side
+      .filter(id => isScored(scores[id]?.[number]))
+      .map(id => (scores[id]![number] as number) - strokesReceived((handicaps[id] ?? 0) - lowest, hole.handicap));
+    return nets.length > 0 ? Math.min(...nets) : null;
+  };
+
+  let lead = 0;
+  let played = 0;
+  let decided = false;
+  const rows = holes.map((hole, index) => {
+    const number = holeNumberOf(hole, index);
+    const netA = bestNet(sideA, hole, number);
+    const netB = bestNet(sideB, hole, number);
+    const everyoneScored = players.length > 0 && players.every(id => isScored(scores[id]?.[number]));
+    if (decided || !everyoneScored || netA === null || netB === null) {
+      return { holeNumber: number, par: hole.par, netA, netB, winner: null, lead };
+    }
+    played += 1;
+    const winner: MatchHole['winner'] = netA < netB ? 'A' : netB < netA ? 'B' : 'halved';
+    lead += winner === 'A' ? 1 : winner === 'B' ? -1 : 0;
+    // Won once the lead is more than the holes left
+    if (Math.abs(lead) > holes.length - played) decided = true;
+    return { holeNumber: number, par: hole.par, netA, netB, winner, lead };
+  });
+  const remaining = holes.length - played;
+  return { holes: rows, lead, played, remaining, finished: decided || remaining === 0 };
+};
+
+// The match in words, e.g. "Side A 2 up thru 7", "All square thru 4", "Side B win 3 & 2", "Match halved"
+export const describeMatch = (match: MatchResult, nameA: string, nameB: string): string => {
+  const { lead, played, remaining, finished } = match;
+  const leader = lead > 0 ? nameA : nameB;
+  const margin = Math.abs(lead);
+  if (played === 0) return 'Not started';
+  if (finished) {
+    if (lead === 0) return 'Match halved';
+    return remaining > 0 ? `${leader} win ${margin} & ${remaining}` : `${leader} win ${margin} up`;
+  }
+  if (lead === 0) return `All square thru ${played}`;
+  return `${leader} ${margin} up thru ${played}${margin === remaining ? ' (dormie)' : ''}`;
+};

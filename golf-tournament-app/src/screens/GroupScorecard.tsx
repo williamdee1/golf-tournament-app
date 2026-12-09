@@ -9,7 +9,7 @@ import ScoreMark from '../components/ScoreMark';
 import RoundCard from '../components/RoundCard';
 import { HeaderButton, Icon } from '../components/ui';
 import { confirmAction } from '../utils/notify';
-import { holeNumberOf, isScored, pickupScore, roundStats, scoreLook, stablefordPoints, strokesReceived, formatOf, formatToPar, TournamentFormat, DEFAULT_FORMAT } from '../utils/scoring';
+import { holeNumberOf, isScored, pickupScore, roundStats, scoreLook, stablefordPoints, strokesReceived, formatOf, formatToPar, TournamentFormat, DEFAULT_FORMAT, matchPlay, describeMatch } from '../utils/scoring';
 import { colors, fonts, radius, shadow, stripes } from '../theme';
 
 // One-tap scores, relative to par
@@ -62,9 +62,10 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
   const [draftPlayerIds, setDraftPlayerIds] = useState<string[]>([]);
   const [draftGuests, setDraftGuests] = useState<{ id: string; name: string }[]>([]);
   const [draftGuestName, setDraftGuestName] = useState('');
-  const [draftSideGame, setDraftSideGame] = useState<'none' | 'topX' | 'team'>('none');
+  const [draftSideGame, setDraftSideGame] = useState<'none' | 'topX' | 'team' | 'match'>('none');
   const [draftTopX, setDraftTopX] = useState<1 | 2 | 3>(1);
-  const [draftTeams, setDraftTeams] = useState<{ [playerId: string]: 0 | 1 }>({});
+  // Team / side for each player: 0 = A, 1 = B, -1 = not in the match (match play only)
+  const [draftTeams, setDraftTeams] = useState<{ [playerId: string]: 0 | 1 | -1 }>({});
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [editError, setEditError] = useState('');
 
@@ -291,9 +292,12 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
     setDraftGuests(scorecard.guestPlayers || []);
     setDraftGuestName('');
     const sideGame = scorecard.sideGame;
-    setDraftSideGame(sideGame?.type === 'topX' ? 'topX' : sideGame?.type === 'team' ? 'team' : 'none');
+    setDraftSideGame(sideGame?.type === 'topX' || sideGame?.type === 'team' || sideGame?.type === 'match' ? sideGame.type : 'none');
     setDraftTopX(sideGame?.x || 1);
-    setDraftTeams({ ...(sideGame?.teamAssignments || {}) });
+    // In a match, a player without a side is sitting it out
+    setDraftTeams(sideGame?.type === 'match'
+      ? Object.fromEntries(playerIds.map(id => [id, sideGame.teamAssignments?.[id] ?? -1]))
+      : { ...(sideGame?.teamAssignments || {}) });
     setEditError('');
     setShowEdit(true);
   };
@@ -302,9 +306,9 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
   const draftName = (id: string) =>
     tournamentPlayers.find(p => p.id === id)?.username || draftGuests.find(g => g.id === id)?.name || scorecard.playerNames?.[id] || 'Player';
 
-  const chooseSideGame = (type: 'none' | 'topX' | 'team') => {
+  const chooseSideGame = (type: 'none' | 'topX' | 'team' | 'match') => {
     setDraftSideGame(type);
-    if (type === 'team') {
+    if (type === 'team' || type === 'match') {
       // Split anyone without a team between the two, alternately
       setDraftTeams(prev => {
         const next = { ...prev };
@@ -328,12 +332,21 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
       setEditError('A scorecard needs at least one player.');
       return;
     }
+    if (draftSideGame === 'match') {
+      const sides = draftMemberIds.map(id => draftTeams[id] ?? -1);
+      if (!sides.includes(0) || !sides.includes(1)) {
+        setEditError('Match play needs at least one player on each side.');
+        return;
+      }
+    }
     setIsSavingEdit(true);
     setEditError('');
     const sideGame = draftSideGame === 'topX'
       ? { type: 'topX', x: draftTopX }
       : draftSideGame === 'team'
-      ? { type: 'team', teamAssignments: Object.fromEntries(draftMemberIds.map(id => [id, draftTeams[id] ?? 0])) }
+      ? { type: 'team', teamAssignments: Object.fromEntries(draftMemberIds.map(id => [id, draftTeams[id] === 1 ? 1 : 0])) }
+      : draftSideGame === 'match'
+      ? { type: 'match', teamAssignments: Object.fromEntries(draftMemberIds.filter(id => draftTeams[id] === 0 || draftTeams[id] === 1).map(id => [id, draftTeams[id]])) }
       : null;
     try {
       const response = await fetch(API_ENDPOINTS.updateScorecard(tournamentId, scorecard.id), {
@@ -365,7 +378,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
 
   // Worked out from the scores, so a side game added part-way through also covers the holes already played
   const buildSideGameRows = () => {
-    if (!scorecard.sideGame) return null;
+    if (!scorecard.sideGame || scorecard.sideGame.type === 'match') return null;
     const sideGame = scorecard.sideGame;
 
     return holes.map((hole: any, index: number) => {
@@ -406,8 +419,62 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
   const holeYardage = tee?.holes?.[currentHoleIndex]?.yards || currentHole.yardages?.[(tee?.name || '').toLowerCase()] || currentHole.yards || currentHole.yardage;
   const nameOf = (id: string) => scorecard.playerNames?.[id] || 'Player';
 
+  const renderMatch = () => {
+    const assignments = scorecard.sideGame.teamAssignments || {};
+    const sideA = playerIds.filter(id => assignments[id] === 0);
+    const sideB = playerIds.filter(id => assignments[id] === 1);
+    const nameA = sideA.map(nameOf).join(' & ') || 'Side A';
+    const nameB = sideB.map(nameOf).join(' & ') || 'Side B';
+    const match = matchPlay(holes, sideA, sideB, scores, handicaps);
+    const leadText = (lead: number) => (lead === 0 ? 'AS' : `${lead > 0 ? 'A' : 'B'} ${Math.abs(lead)} up`);
+
+    return (
+      <View style={styles.panel}>
+        <Text style={styles.panelTitle}>Match play</Text>
+        <Text style={styles.panelSub}>
+          {sideA.length > 1 || sideB.length > 1 ? 'Best net score on each side wins the hole. ' : 'Lower net score wins the hole. '}
+          Strokes are the handicap difference from the lowest in the match. Counts every hole played, including those before the game was added.
+        </Text>
+        <View style={styles.matchCard}>
+          <Text style={styles.matchStatus}>{describeMatch(match, nameA, nameB)}</Text>
+          <View style={styles.teamTotals}>
+            <View style={[styles.teamTotal, match.lead > 0 && styles.teamTotalLeading]}>
+              <Text style={styles.teamLabel}>SIDE A</Text>
+              <Text style={styles.teamNames} numberOfLines={2}>{nameA}</Text>
+            </View>
+            <View style={[styles.teamTotal, match.lead < 0 && styles.teamTotalLeading]}>
+              <Text style={styles.teamLabel}>SIDE B</Text>
+              <Text style={styles.teamNames} numberOfLines={2}>{nameB}</Text>
+            </View>
+          </View>
+        </View>
+        <View style={styles.table}>
+          <View style={[styles.tableRow, styles.tableHead]}>
+            <Text style={[styles.tableHeadText, { width: 44 }]}>Hole</Text>
+            <Text style={[styles.tableHeadText, { width: 36 }]}>Par</Text>
+            <Text style={[styles.tableHeadText, styles.tableNum]}>A net</Text>
+            <Text style={[styles.tableHeadText, styles.tableNum]}>B net</Text>
+            <Text style={[styles.tableHeadText, styles.matchCol]}>Match</Text>
+          </View>
+          {match.holes.map(row => (
+            <View key={row.holeNumber} style={styles.tableRow}>
+              <Text style={[styles.tableText, { width: 44 }]}>{row.holeNumber}</Text>
+              <Text style={[styles.tableMuted, { width: 36 }]}>{row.par}</Text>
+              <Text style={[styles.tableNumText, styles.tableNum, row.winner === 'A' && styles.tableStrong]}>{row.netA ?? '–'}</Text>
+              <Text style={[styles.tableNumText, styles.tableNum, row.winner === 'B' && styles.tableStrong]}>{row.netB ?? '–'}</Text>
+              <Text style={[styles.matchCell, styles.matchCol, !row.winner && styles.tableMuted]}>
+                {row.winner ? leadText(row.lead) : '–'}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </View>
+    );
+  };
+
   const renderSideGame = () => {
     const sideGame = scorecard.sideGame;
+    if (sideGame.type === 'match') return renderMatch();
     const rows: any[] = buildSideGameRows() || [];
     const isTopX = sideGame.type === 'topX';
     const assignments = sideGame.teamAssignments || {};
@@ -858,11 +925,11 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
               </View>
 
               <Text style={styles.sheetLabel}>SIDE GAME</Text>
-              <View style={styles.choiceRow}>
-                {([['none', 'None'], ['topX', 'Best scores'], ['team', 'Teams']] as const).map(([key, label]) => (
+              <View style={styles.choiceGrid}>
+                {([['none', 'None'], ['topX', 'Best scores'], ['team', 'Teams'], ['match', 'Match play']] as const).map(([key, label]) => (
                   <TouchableOpacity
                     key={key}
-                    style={[styles.choice, draftSideGame === key && styles.choiceSelected]}
+                    style={[styles.choice, styles.choiceHalf, draftSideGame === key && styles.choiceSelected]}
                     onPress={() => chooseSideGame(key)}
                   >
                     <Text style={[styles.choiceText, draftSideGame === key && styles.choiceTextSelected]}>{label}</Text>
@@ -881,22 +948,31 @@ export default function GroupScorecard({ navigation, route, user, sessionToken }
                   </View>
                 </View>
               )}
-              {draftSideGame === 'team' && (
+              {(draftSideGame === 'team' || draftSideGame === 'match') && (
                 <View style={styles.sideGameOptions}>
-                  {draftMemberIds.map(id => (
-                    <View key={id} style={styles.teamRow}>
-                      <Text style={[styles.checkText, { flex: 1 }]} numberOfLines={1}>{draftName(id)}</Text>
-                      {([0, 1] as const).map(team => (
-                        <TouchableOpacity
-                          key={team}
-                          style={[styles.teamChip, (draftTeams[id] ?? 0) === team && styles.choiceSelected]}
-                          onPress={() => setDraftTeams(prev => ({ ...prev, [id]: team }))}
-                        >
-                          <Text style={[styles.choiceText, (draftTeams[id] ?? 0) === team && styles.choiceTextSelected]}>Team {team === 0 ? 'A' : 'B'}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  ))}
+                  {draftSideGame === 'match' && (
+                    <Text style={styles.sheetNote}>One a side for a singles match, two a side for better ball. Anyone "Out" isn't in the match.</Text>
+                  )}
+                  {draftMemberIds.map(id => {
+                    const side = draftTeams[id] ?? 0;
+                    const options = draftSideGame === 'match' ? ([0, 1, -1] as const) : ([0, 1] as const);
+                    return (
+                      <View key={id} style={styles.teamRow}>
+                        <Text style={[styles.checkText, { flex: 1 }]} numberOfLines={1}>{draftName(id)}</Text>
+                        {options.map(team => (
+                          <TouchableOpacity
+                            key={team}
+                            style={[styles.teamChip, side === team && styles.choiceSelected]}
+                            onPress={() => setDraftTeams(prev => ({ ...prev, [id]: team }))}
+                          >
+                            <Text style={[styles.choiceText, side === team && styles.choiceTextSelected]}>
+                              {team === -1 ? 'Out' : `${draftSideGame === 'match' ? 'Side' : 'Team'} ${team === 0 ? 'A' : 'B'}`}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    );
+                  })}
                 </View>
               )}
               {draftSideGame !== 'none' && (
@@ -1655,6 +1731,44 @@ const styles = StyleSheet.create({
   },
   choiceTextSelected: {
     color: colors.cream,
+  },
+  choiceGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  choiceHalf: {
+    flexBasis: '46%',
+    flexGrow: 1,
+  },
+  matchCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    padding: 14,
+    gap: 12,
+  },
+  matchStatus: {
+    fontFamily: fonts.display,
+    fontSize: 26,
+    fontWeight: '600',
+    color: colors.green,
+    textAlign: 'center',
+  },
+  teamLabel: {
+    fontSize: 10,
+    letterSpacing: 1.8,
+    fontWeight: '600',
+    color: colors.brass,
+    marginBottom: 2,
+  },
+  matchCol: {
+    width: 64,
+    textAlign: 'right',
+  },
+  matchCell: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.ink,
   },
   sideGameOptions: {
     marginTop: 12,

@@ -49,7 +49,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
   const [scorecardModalStep, setScorecardModalStep] = useState<'players' | 'guests' | 'sideGame'>('players');
   const [guestPlayers, setGuestPlayers] = useState<{id: string, name: string}[]>([]);
   const [guestNameInput, setGuestNameInput] = useState('');
-  const [sideGameType, setSideGameType] = useState<'none' | 'topX' | 'team'>('none');
+  const [sideGameType, setSideGameType] = useState<'none' | 'topX' | 'team' | 'match'>('none');
   const [topXValue, setTopXValue] = useState<1 | 2 | 3>(1);
   const [teamAssignments, setTeamAssignments] = useState<{[playerId: string]: 0 | 1}>({});
   // The course whose scorecards and actions are showing, and whether the creator's course controls are showing
@@ -361,10 +361,17 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
   const createScorecard = async () => {
     if (!scorecardModalCourse) return;
     const tid = tournament?.id || tournamentId;
+    if (sideGameType === 'match') {
+      const sides = Object.values(teamAssignments);
+      if (!sides.includes(0) || !sides.includes(1)) {
+        showAlert('Match play', 'Put at least one player on each side.');
+        return;
+      }
+    }
     const sideGame = sideGameType === 'topX'
       ? { type: 'topX', x: topXValue }
-      : sideGameType === 'team'
-      ? { type: 'team', teamAssignments }
+      : sideGameType === 'team' || sideGameType === 'match'
+      ? { type: sideGameType, teamAssignments }
       : null;
     try {
       const response = await fetch(API_ENDPOINTS.createScorecard(tid), {
@@ -1331,7 +1338,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                 <Text style={styles.modalSubtitle}>Optional — track a game within your group</Text>
 
                 {/* Type selection */}
-                {(['none', 'topX', 'team'] as const).map(type => (
+                {(['none', 'topX', 'team', 'match'] as const).map(type => (
                   <TouchableOpacity
                     key={type}
                     style={[styles.sideGameOption, sideGameType === type && styles.sideGameOptionSelected]}
@@ -1339,7 +1346,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                   >
                     <View style={[styles.sideGameRadio, sideGameType === type && styles.sideGameRadioSelected]} />
                     <Text style={[styles.sideGameOptionText, sideGameType === type && styles.sideGameOptionTextSelected]}>
-                      {type === 'none' ? 'None' : type === 'topX' ? 'Top X' : 'Team Game'}
+                      {type === 'none' ? 'None' : type === 'topX' ? 'Top X' : type === 'team' ? 'Team Game' : 'Match Play'}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -1363,9 +1370,14 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                 )}
 
                 {/* Team config */}
-                {sideGameType === 'team' && (
+                {(sideGameType === 'team' || sideGameType === 'match') && (
                   <View style={styles.sideGameConfig}>
-                    <Text style={styles.sideGameConfigLabel}>ASSIGN TEAMS</Text>
+                    <Text style={styles.sideGameConfigLabel}>{sideGameType === 'match' ? 'PICK SIDES' : 'ASSIGN TEAMS'}</Text>
+                    {sideGameType === 'match' && (
+                      <Text style={styles.sideGameMatchNote}>
+                        One a side for singles, two a side for better ball. Lower net score wins each hole. Anyone without a side sits the match out (tap again to clear).
+                      </Text>
+                    )}
                     {[...scorecardSelectedPlayers.map((id: string) => ({
                       id,
                       name: tournament?.players?.find((p: any) => p.id === id)?.username || id
@@ -1377,7 +1389,15 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
                             <TouchableOpacity
                               key={team}
                               style={[styles.teamBtn, teamAssignments[player.id] === team && styles.teamBtnSelected]}
-                              onPress={() => setTeamAssignments(prev => ({ ...prev, [player.id]: team }))}
+                              onPress={() => setTeamAssignments(prev => {
+                                // In match play, tapping your side again takes you out of the match
+                                if (sideGameType === 'match' && prev[player.id] === team) {
+                                  const next = { ...prev };
+                                  delete next[player.id];
+                                  return next;
+                                }
+                                return { ...prev, [player.id]: team };
+                              })}
                             >
                               <Text style={[styles.teamBtnText, teamAssignments[player.id] === team && styles.teamBtnTextSelected]}>
                                 {team === 0 ? 'A' : 'B'}
@@ -2170,6 +2190,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.muted,
     marginBottom: 10,
+  },
+  sideGameMatchNote: {
+    fontSize: 12,
+    color: colors.muted,
+    lineHeight: 17,
+    marginBottom: 8,
   },
   sideGameXRow: {
     flexDirection: 'row',

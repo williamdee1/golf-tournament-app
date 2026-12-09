@@ -105,13 +105,14 @@ const sanitizeSideGame = (sideGame, playerIds) => {
   if (sideGame.type === 'topX') {
     return { type: 'topX', x: [1, 2, 3].includes(sideGame.x) ? sideGame.x : 1 };
   }
-  if (sideGame.type === 'team') {
+  // Teams add up Stableford points per hole; match play is side A against side B, hole by hole
+  if (sideGame.type === 'team' || sideGame.type === 'match') {
     const teamAssignments = {};
     for (const playerId of playerIds) {
       const team = sideGame.teamAssignments?.[playerId];
       if (team === 0 || team === 1) teamAssignments[playerId] = team;
     }
-    return { type: 'team', teamAssignments };
+    return { type: sideGame.type, teamAssignments };
   }
   return null;
 };
