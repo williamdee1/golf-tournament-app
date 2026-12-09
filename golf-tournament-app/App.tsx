@@ -9,6 +9,7 @@ import CourseScorecard from './src/screens/CourseScorecard';
 import GroupScorecard from './src/screens/GroupScorecard';
 import FullLeaderboard from './src/screens/FullLeaderboard';
 import RoundLeaderboard from './src/screens/RoundLeaderboard';
+import SeriesScreen from './src/screens/SeriesScreen';
 import { colors, loadWebFonts } from './src/theme';
 
 const isWeb = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
@@ -179,6 +180,8 @@ export default function App() {
         return <GroupScorecard navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
       case 'FullLeaderboard':
         return <FullLeaderboard navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
+      case 'Series':
+        return <SeriesScreen navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
       case 'RoundLeaderboard':
         return <RoundLeaderboard navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
       case 'login':

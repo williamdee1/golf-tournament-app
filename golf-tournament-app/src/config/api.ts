@@ -42,6 +42,7 @@ export const API_ENDPOINTS = {
   reorderCourses: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/reorder-courses`,
   endTournament: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/end`,
   tournamentSeries: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/series`,
+  seriesName: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/series/name`,
   renewTournament: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/renew`,
   addPastPlayers: (id: string) => `${API_BASE_URL}/api/tournaments/${id}/players`,
 

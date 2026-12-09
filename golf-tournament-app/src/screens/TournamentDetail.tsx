@@ -63,7 +63,11 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
   const [endEmail, setEndEmail] = useState('');
   const [isEnding, setIsEnding] = useState(false);
   const [endResult, setEndResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [series, setSeries] = useState<{ seasons: any[]; pastPlayers: any[]; pastCourses: any[] } | null>(null);
+  const [series, setSeries] = useState<{ seriesName: string; seasons: any[]; pastPlayers: any[]; pastCourses: any[] } | null>(null);
+  // Renaming the competition the seasons belong to (hold its button in the header)
+  const [seriesNameDraft, setSeriesNameDraft] = useState<string | null>(null);
+  const [isRenamingSeries, setIsRenamingSeries] = useState(false);
+  const [renameSeriesError, setRenameSeriesError] = useState('');
   const [showRenewModal, setShowRenewModal] = useState(false);
   const [renewName, setRenewName] = useState('');
   const [isRenewing, setIsRenewing] = useState(false);
@@ -571,6 +575,30 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
   const standings = tournament ? playerStandings(tournament, courses) : [];
   const leader = standings.length > 0 && standings[0].value !== null ? standings[0] : null;
 
+  const renameSeries = async () => {
+    if (seriesNameDraft === null || !tournament) return;
+    setIsRenamingSeries(true);
+    setRenameSeriesError('');
+    try {
+      const response = await fetch(API_ENDPOINTS.seriesName(tournament.id), {
+        method: 'PUT',
+        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: seriesNameDraft }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        setSeries(prev => (prev ? { ...prev, seriesName: data.seriesName } : prev));
+        setSeriesNameDraft(null);
+      } else {
+        setRenameSeriesError(data.error || 'Could not rename the competition.');
+      }
+    } catch (error) {
+      setRenameSeriesError('No connection. Please try again.');
+    } finally {
+      setIsRenamingSeries(false);
+    }
+  };
+
   const saveFormat = async () => {
     if (!formatDraft || !tournament) return;
     setIsSavingFormat(true);
@@ -743,26 +771,24 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
         right={tournament ? <HeaderButton icon="share" label="Invite" onPress={shareTournament} /> : undefined}
         overlap={leader ? 56 : 0}
       >
+        {/* This season, then the competition it belongs to: tap for its page, hold to rename */}
         {series && series.seasons.length > 1 && (
           <View style={styles.seasonRow}>
-            {series.seasons.map((season: any) => {
-              const isCurrent = season.id === tournament?.id;
-              return (
-                <TouchableOpacity
-                  key={season.id}
-                  style={[styles.seasonChip, isCurrent && styles.seasonChipCurrent]}
-                  disabled={isCurrent}
-                  onPress={() => navigation.navigate('TournamentDetail', {
-                    tournamentId: season.id,
-                    tournamentName: season.name,
-                    isExisting: true,
-                  })}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.seasonChipText, isCurrent && styles.seasonChipTextCurrent]}>{season.name}</Text>
-                </TouchableOpacity>
-              );
-            })}
+            <View style={[styles.seasonChip, styles.seasonChipCurrent]}>
+              <Text style={[styles.seasonChipText, styles.seasonChipTextCurrent]} numberOfLines={1}>{tournamentName}</Text>
+            </View>
+            <TouchableOpacity
+              style={[styles.seasonChip, styles.seriesChip]}
+              onPress={() => navigation.navigate('Series', { tournamentId: tournament?.id || tournamentId, seriesName: series.seriesName })}
+              onLongPress={isCreator ? () => { setRenameSeriesError(''); setSeriesNameDraft(series.seriesName); } : undefined}
+              delayLongPress={500}
+              activeOpacity={0.7}
+              accessibilityLabel={`${series.seriesName}: all seasons and stats${isCreator ? '. Hold to rename' : ''}`}
+            >
+              <Icon name="award" size={15} color={colors.brassLight} />
+              <Text style={styles.seasonChipText} numberOfLines={1}>{series.seriesName}</Text>
+              <Icon name="chevron-right" size={16} color={colors.cream} />
+            </TouchableOpacity>
           </View>
         )}
       </ClubHeader>
@@ -914,6 +940,39 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           )}
         </View>
       </View>
+
+      {/* Rename the competition */}
+      <Modal visible={seriesNameDraft !== null} animationType="slide" transparent onRequestClose={() => setSeriesNameDraft(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Rename competition</Text>
+            <Text style={styles.modalSubtitle}>The name for all its seasons together, e.g. "LIT" for LIT 2026 and LIT 2027.</Text>
+            <TextInput
+              style={styles.urlInput}
+              value={seriesNameDraft || ''}
+              onChangeText={setSeriesNameDraft}
+              onSubmitEditing={renameSeries}
+              maxLength={60}
+              autoFocus
+              placeholder="Competition name"
+              placeholderTextColor={colors.placeholder}
+            />
+            {!!renameSeriesError && <Text style={[styles.endError, { marginBottom: 12 }]}>{renameSeriesError}</Text>}
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={styles.modalCancelButton} onPress={() => setSeriesNameDraft(null)}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalAddButton, (isRenamingSeries || !(seriesNameDraft || '').trim()) && styles.disabledButton]}
+                onPress={renameSeries}
+                disabled={isRenamingSeries || !(seriesNameDraft || '').trim()}
+              >
+                <Text style={styles.modalAddText}>{isRenamingSeries ? 'Saving...' : 'Save'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Scoring format (creator) */}
       <Modal visible={!!formatDraft} animationType="slide" transparent onRequestClose={() => setFormatDraft(null)}>
@@ -1513,12 +1572,18 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   seasonChip: {
-    minHeight: 34,
+    minHeight: 40,
     justifyContent: 'center',
     paddingHorizontal: 14,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: colors.creamBorder,
+  },
+  seriesChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
   },
   seasonChipCurrent: {
     backgroundColor: colors.cream,

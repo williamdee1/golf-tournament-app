@@ -227,6 +227,77 @@ const getSeasons = (tournament) => {
 
 const getOtherSeasons = (tournament) => getSeasons(tournament).filter(t => t.id !== tournament.id);
 
+// The competition's own name (e.g. "LIT" for seasons "LIT 2026", "LIT 2027"). Set by renaming it;
+// until then it's the first season's name without its year.
+const seriesNameOf = (tournament) => {
+  const seasons = getSeasons(tournament);
+  const named = seasons.find(t => t.seriesName);
+  if (named) return named.seriesName;
+  const first = seasons[0]?.name || tournament.name;
+  return first.replace(/\b(19|20)\d{2}\b/g, '').replace(/\s+/g, ' ').trim() || first;
+};
+
+// Results across every season of a competition: each season's winner, every player's totals, and overall counts
+const seriesStats = (tournament) => {
+  const seasons = getSeasons(tournament);
+  const players = new Map();
+  const totals = { seasons: seasons.length, rounds: 0, birdies: 0, eagles: 0 };
+
+  const seasonRows = seasons.map(season => {
+    const format = scoring.formatOf(season);
+    const standings = scoring.playerStandings(season);
+    const leader = standings[0] && standings[0].value !== null ? standings[0] : null;
+    const finished = season.status === 'completed';
+
+    standings.forEach(st => {
+      const entry = players.get(st.player.id) || {
+        id: st.player.id, username: st.player.username, seasons: 0, rounds: 0, points: 0, birdies: 0, eagles: 0, wins: 0, bestRound: null
+      };
+      entry.seasons += 1;
+      entry.username = st.player.username;
+      entry.birdies += st.birdies;
+      entry.eagles += st.eagles;
+      st.rounds.filter(round => round && round.complete).forEach(round => {
+        entry.rounds += 1;
+        entry.points += round.points;
+        if (entry.bestRound === null || round.points > entry.bestRound) entry.bestRound = round.points;
+      });
+      if (finished && leader && leader.player.id === st.player.id) entry.wins += 1;
+      players.set(st.player.id, entry);
+      totals.birdies += st.birdies;
+      totals.eagles += st.eagles;
+      totals.rounds += st.rounds.filter(round => round && round.complete).length;
+    });
+
+    return {
+      id: season.id,
+      name: season.name,
+      status: season.status,
+      createdAt: season.createdAt,
+      players: (season.players || []).length,
+      courses: (season.courses || []).length,
+      format: scoring.describeFormat(format),
+      leader: leader ? { username: leader.player.username, value: scoring.formatValue(leader.value, format) } : null
+    };
+  });
+
+  const playerRows = [...players.values()]
+    .map(entry => ({
+      id: entry.id,
+      username: entry.username,
+      seasons: entry.seasons,
+      rounds: entry.rounds,
+      avgPoints: entry.rounds > 0 ? Math.round((entry.points / entry.rounds) * 10) / 10 : null,
+      birdies: entry.birdies,
+      eagles: entry.eagles,
+      wins: entry.wins,
+      bestRound: entry.bestRound
+    }))
+    .sort((a, b) => (b.avgPoints ?? -1) - (a.avgPoints ?? -1) || b.rounds - a.rounds);
+
+  return { seasons: seasonRows, players: playerRows, totals };
+};
+
 // Players from the tournament's other seasons who aren't in it yet (only accounts that still exist)
 const getPastPlayers = (tournament) => {
   const currentIds = new Set(tournament.players.map(p => p.id));
@@ -790,9 +861,14 @@ router.get('/:id/series', authRouter.authenticateUser, (req, res) => {
       return res.status(403).json({ error: 'You are not part of this tournament' });
     }
 
+    const stats = seriesStats(tournament);
     res.json({
       success: true,
-      seasons: getSeasons(tournament).map(t => ({ id: t.id, name: t.name, status: t.status, createdAt: t.createdAt })),
+      seriesName: seriesNameOf(tournament),
+      canRename: getSeasons(tournament).some(t => t.createdBy === req.user.id),
+      seasons: stats.seasons,
+      players: stats.players,
+      totals: stats.totals,
       pastPlayers: getPastPlayers(tournament).map(u => ({ id: u.id, username: u.username })),
       pastCourses: getPastCourses(tournament).map(({ season, course }) => ({
         tournamentId: season.id,
@@ -807,6 +883,34 @@ router.get('/:id/series', authRouter.authenticateUser, (req, res) => {
   } catch (error) {
     console.error('❌ Get series error:', error);
     res.status(500).json({ error: 'Failed to get seasons', message: error.message });
+  }
+});
+
+// Rename the competition that a tournament's seasons belong to (the creator of any of its seasons)
+router.put('/:id/series/name', authRouter.authenticateUser, async (req, res) => {
+  try {
+    const tournament = tournaments.find(t => t.id === req.params.id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    const seasons = getSeasons(tournament);
+    if (!seasons.some(t => t.createdBy === req.user.id)) {
+      return res.status(403).json({ error: 'Only the organiser can rename the competition' });
+    }
+    const name = String(req.body.name || '').replace(/\s+/g, ' ').trim();
+    if (name.length < 1 || name.length > 60) {
+      return res.status(400).json({ error: 'The name must be 1 to 60 characters' });
+    }
+    seasons.forEach(t => {
+      t.seriesId = seriesKeyOf(t);
+      t.seriesName = name;
+    });
+    if (!(await saveTournaments())) {
+      return res.status(500).json({ error: 'Failed to save the name' });
+    }
+    console.log(`✅ Competition renamed to "${name}" by ${req.user.username}`);
+    res.json({ success: true, seriesName: name });
+  } catch (error) {
+    console.error('❌ Rename series error:', error);
+    res.status(500).json({ error: 'Failed to rename the competition', message: error.message });
   }
 });
 
@@ -836,7 +940,11 @@ router.post('/:id/renew', authRouter.authenticateUser, (req, res) => {
     }
 
     tournament.seriesId = seriesKeyOf(tournament);
-    const newTournament = buildTournament(user, name.trim(), { seriesId: tournament.seriesId, format: scoring.formatOf(tournament) });
+    const newTournament = buildTournament(user, name.trim(), {
+      seriesId: tournament.seriesId,
+      format: scoring.formatOf(tournament),
+      ...(tournament.seriesName ? { seriesName: tournament.seriesName } : {})
+    });
 
     tournaments.push(newTournament);
     addToUserTournaments(user.id, newTournament.id, 'creator');
