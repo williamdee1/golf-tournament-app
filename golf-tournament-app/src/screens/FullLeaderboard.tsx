@@ -51,6 +51,21 @@ export default function FullLeaderboard({ navigation, route, sessionToken }: Pro
   const courses: any[] = tournament?.courses || [];
   const format = formatOf(tournament);
   const standings = tournament ? playerStandings(tournament, courses) : [];
+  // Which score the per-course table shows; net only for net tournaments
+  const [courseView, setCourseView] = useState<'stableford' | 'gross' | 'net'>('stableford');
+  const courseViews: { key: 'stableford' | 'gross' | 'net'; label: string }[] = [
+    { key: 'stableford', label: 'Stableford' },
+    { key: 'gross', label: 'Gross' },
+    ...(format.scoring === 'net' ? [{ key: 'net' as const, label: 'Net' }] : []),
+  ];
+
+  // A player's average score to par per finished round (gross, or net of handicap strokes)
+  const averageToPar = (rounds: (RoundStats | null)[], key: 'toPar' | 'netToPar'): string => {
+    const finished = rounds.filter((round): round is RoundStats => !!round && round.complete);
+    if (finished.length === 0) return '-';
+    const average = Math.round((finished.reduce((sum, round) => sum + round[key], 0) / finished.length) * 10) / 10;
+    return average === 0 ? 'E' : `${average > 0 ? '+' : '-'}${Math.abs(average).toFixed(1)}`;
+  };
 
   const openScorecard = (player: any, courseIndex: number) => {
     const course = courses[courseIndex];
@@ -64,9 +79,23 @@ export default function FullLeaderboard({ navigation, route, sessionToken }: Pro
   };
 
   // Player names stay put while the course columns scroll sideways
-  const renderCourseTable = (title: string, cell: (round: RoundStats | null) => string, total: (s: any) => string, totalLabel: string) => (
+  const renderCourseTable = (cell: (round: RoundStats | null) => string, total: (s: any) => string, totalLabel: string) => (
     <>
-      <Text style={[styles.sectionLabel, { marginTop: 24 }]}>{title}</Text>
+      <View style={styles.perCourseHeader}>
+        <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>PER COURSE</Text>
+        <View style={styles.segment}>
+          {courseViews.map(view => (
+            <TouchableOpacity
+              key={view.key}
+              style={[styles.segmentItem, courseView === view.key && styles.segmentItemActive]}
+              onPress={() => setCourseView(view.key)}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.segmentText, courseView === view.key && styles.segmentTextActive]}>{view.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
       <View style={[styles.card, styles.splitTable]}>
         <View style={{ width: NAME_WIDTH }}>
           <View style={[styles.cell, styles.headerRow, { width: NAME_WIDTH }]}>
@@ -143,9 +172,9 @@ export default function FullLeaderboard({ navigation, route, sessionToken }: Pro
                   <Text style={[styles.headerText, { flex: 1 }]}>Player</Text>
                   <Text style={[styles.headerText, { width: 76, textAlign: 'center' }]}>{valueHeading(format)}</Text>
                   <Text style={[styles.headerText, { width: 56, textAlign: 'center' }]}>Birdies</Text>
-                  <Text style={[styles.headerText, { width: 56, textAlign: 'center' }]}>To Par</Text>
+                  <Text style={[styles.headerText, { width: 56, textAlign: 'center' }]}>Avg to par</Text>
                 </View>
-                {standings.map(({ player, value, roundsCounted, birdies, eagles, toPar }, index) => (
+                {standings.map(({ player, value, roundsCounted, birdies, eagles, rounds }, index) => (
                   <View key={player.id} style={[styles.row, index % 2 === 1 && styles.rowAlt]}>
                     <Text style={[styles.rankText, { width: 28 }]}>{value !== null ? index + 1 : '—'}</Text>
                     <Text style={[styles.playerText, { flex: 1 }]} numberOfLines={1}>{player.username}</Text>
@@ -156,39 +185,31 @@ export default function FullLeaderboard({ navigation, route, sessionToken }: Pro
                       )}
                     </View>
                     <Text style={[styles.birdieText, { width: 56, textAlign: 'center' }]}>{birdies}{eagles > 0 ? '*' : ''}</Text>
-                    <Text style={[styles.toParText, { width: 56, textAlign: 'center' }]}>{formatToPar(toPar)}</Text>
+                    <Text style={[styles.toParText, { width: 56, textAlign: 'center' }]}>{averageToPar(rounds, 'toPar')}</Text>
                   </View>
                 ))}
               </View>
               <Text style={styles.note}>
-                {explainFormat(format)} Rounds still in progress show "thru". * = an eagle or better. To Par covers every hole played.
+                {explainFormat(format)} Rounds still in progress show "thru". * = an eagle or better. Avg to par is the gross score per finished round.
               </Text>
 
-              {courses.length > 0 && format.scoring === 'stableford' && renderCourseTable(
-                'STABLEFORD POINTS PER COURSE',
+              {courses.length > 0 && courseView === 'stableford' && renderCourseTable(
                 round => (round ? String(round.points) : '-'),
-                s => (s.totalPoints > 0 ? String(s.totalPoints) : '-'),
+                st => (st.totalPoints > 0 ? String(st.totalPoints) : '-'),
                 'Total',
               )}
-
-              {courses.length > 0 && format.scoring === 'net' && renderCourseTable(
-                'NET SCORE TO PAR PER COURSE',
-                round => (round ? formatToPar(round.netToPar) : '-'),
-                s => {
-                  const played = s.rounds.filter(Boolean);
-                  return played.length > 0 ? formatToPar(played.reduce((sum: number, r: RoundStats) => sum + r.netToPar, 0)) : '-';
-                },
-                'Net',
-              )}
-
-              {courses.length > 0 && renderCourseTable(
-                'GROSS SCORES PER COURSE',
+              {courses.length > 0 && courseView === 'gross' && renderCourseTable(
                 round => (round ? String(round.gross) : '-'),
-                s => formatToPar(s.toPar),
-                'To Par',
+                st => averageToPar(st.rounds, 'toPar'),
+                'Avg',
+              )}
+              {courses.length > 0 && courseView === 'net' && renderCourseTable(
+                round => (round ? formatToPar(round.netToPar) : '-'),
+                st => averageToPar(st.rounds, 'netToPar'),
+                'Avg',
               )}
               <Text style={styles.note}>
-                Tap a score to see that scorecard. Guests only appear on each round's leaderboard.
+                {courseView === 'stableford' ? 'Stableford points per course, and the total.' : courseView === 'gross' ? 'Gross score per course, and the average to par per finished round.' : 'Net score to par per course, and the average per finished round.'} Tap a score to see that scorecard. Guests only appear on each round's leaderboard.
               </Text>
             </>
           )}
@@ -250,6 +271,41 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     overflow: 'hidden',
     marginBottom: 4,
+  },
+  perCourseHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 24,
+    marginBottom: 10,
+    paddingLeft: 6,
+    gap: 10,
+  },
+  segment: {
+    flexDirection: 'row',
+    backgroundColor: colors.surfaceSunk,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 3,
+  },
+  segmentItem: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentItemActive: {
+    backgroundColor: colors.green,
+  },
+  segmentText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.muted,
+  },
+  segmentTextActive: {
+    color: colors.cream,
   },
   splitTable: {
     flexDirection: 'row',
