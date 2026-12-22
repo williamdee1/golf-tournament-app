@@ -1,16 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, TouchableOpacity, ScrollView, TextInput } from 'react-native';
+import React, { useState } from 'react';
+import { View, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import Text from '../components/Text';
 import { AppNavigation, AppRoute } from '../navigation/types';
-import { API_ENDPOINTS } from '../config/api';
-import { queueSave, pendingValue, useOutbox } from '../services/scoreOutbox';
+import { isGuest, saveHandicap, saveScore, useTournament } from '../services/tournamentStore';
+import { readStored, writeStored } from '../services/deviceStorage';
 import SaveStatusBanner from '../components/SaveStatusBanner';
-import ScoreMark from '../components/ScoreMark';
 import RoundCard from '../components/RoundCard';
-import { ClubHeader } from '../components/ui';
-import { showAlert } from '../utils/notify';
-import { stablefordPoints, roundStats, scoreLook, formatToPar } from '../utils/scoring';
-import { colors, fonts, radius } from '../theme';
+import { HandicapDialog, QuickScores, ScoreSlot, ScoreStepper } from '../components/ScoreEntry';
+import { ClubHeader, ErrorBox, Icon, Segment } from '../components/ui';
+import { stablefordPoints, roundStats, formatToPar, holeNumberOf, HoleScores, isScored, strokesReceived } from '../utils/scoring';
+import { plural, teeOf, yardsOf } from '../utils/courses';
+import { colors, radius } from '../theme';
 
 type Props = {
   navigation: AppNavigation;
@@ -19,312 +19,180 @@ type Props = {
   sessionToken?: string;
 };
 
-type Hole = {
-  number: number;
-  par: number;
-  handicap: number;
-  yardage?: { [key: string]: number };
-};
+type CardView = 'detail' | 'simple';
 
-// Which layout the scorecard opens in, remembered on this device
+// Which layout the card opens in, remembered on this device
 const VIEW_KEY = 'golf_card_view';
-const savedView = (): 'detail' | 'simple' => {
-  try {
-    return localStorage.getItem(VIEW_KEY) === 'simple' ? 'simple' : 'detail';
-  } catch (_) {
-    return 'detail';
-  }
-};
 
-export default function CourseScorecard({ navigation, route, user, sessionToken }: Props) {
-  const { course, tournamentId, tournamentName, selectedTeeIndex = 0, viewingPlayer, preloadedScores, preloadedHandicap } = route.params;
+// One player's card for a course: your own to fill in, or someone else's to look at
+export default function CourseScorecard({ navigation, route, user, sessionToken = '' }: Props) {
+  const { tournamentId, viewingPlayer } = route.params;
+  // Older history entries hold the whole course rather than its id
+  const courseId = route.params.courseId || route.params.course?.id;
+  const { tournament, isLoading, error, refresh } = useTournament(tournamentId, sessionToken);
+  const [view, setView] = useState<CardView>(() => (readStored<CardView>(VIEW_KEY, 'detail') === 'simple' ? 'simple' : 'detail'));
+  const [openHole, setOpenHole] = useState<number | null>(null);
+  const [pickups, setPickups] = useState<{ [hole: number]: boolean }>({});
+  const [editingHandicap, setEditingHandicap] = useState(false);
 
-  // Determine which player's scorecard we're viewing
-  const currentPlayer = viewingPlayer || user;
-  const isViewingOwnScorecard = !viewingPlayer || viewingPlayer.id === user?.id;
-  const [scores, setScores] = useState<{ [key: number]: number }>({});
-  const [courseHandicap, setCourseHandicap] = useState<string>('');
-  const [view, setView] = useState<'detail' | 'simple'>(savedView);
-  const outbox = useOutbox();
-
-  // Load existing scores on component mount
-  useEffect(() => {
-    if (course) loadScores();
-  }, []);
-
-  // The server refused a save (e.g. the tournament ended), so show what it actually has
-  useEffect(() => {
-    if (course && outbox.rejection) loadScores();
-  }, [outbox.rejection]);
-
-  if (!course) {
+  const course = (tournament?.courses || []).find((c: any) => c.id === courseId);
+  if (!tournament || !course) {
+    const message = tournament ? 'This course has been removed from the tournament.' : isLoading ? '' : error?.message || 'Could not load the card.';
     return (
       <View style={styles.container}>
-        <ClubHeader onBack={() => navigation.goBack()} title="Course not found" />
+        <ClubHeader onBack={() => navigation.goBack()} title="Scorecard" />
+        <View style={{ paddingHorizontal: 16 }}>
+          {message ? <ErrorBox message={message} onRetry={tournament ? undefined : refresh} /> : <Text style={styles.loading}>Loading...</Text>}
+        </View>
       </View>
     );
   }
 
-  const tee = course.tees?.[selectedTeeIndex] || course.tees?.[0];
+  const playerId: string = viewingPlayer?.id || user?.id;
+  const isMine = playerId === user?.id;
+  const cards = (tournament.scorecards || []).filter((sc: any) => sc.courseId === course.id && sc.playerIds.includes(playerId));
+  // A guest's scores are kept on their scorecard
+  const guestCard = isGuest(playerId) ? cards[0] : null;
+  const scores: HoleScores = (isGuest(playerId) ? guestCard?.guestScores?.[playerId] : tournament.scores?.[playerId]?.[course.id]) || {};
+  const savedHandicap: number | undefined = isGuest(playerId) ? guestCard?.guestHandicaps?.[playerId] : tournament.handicaps?.[playerId]?.[course.id];
+  // With none set yet, your handicap index is the starting point (the server sets the same with your first score)
+  const handicap = savedHandicap ?? (isMine && typeof user?.handicapIndex === 'number' ? Math.min(54, Math.max(0, Math.round(user.handicapIndex))) : undefined);
 
-  const switchView = (next: 'detail' | 'simple') => {
-    setView(next);
-    try { localStorage.setItem(VIEW_KEY, next); } catch (_) {}
+  const isSubmitted = cards.length > 0 && cards.every((sc: any) => sc.submitted);
+  const isEnded = tournament.status === 'completed' && tournament.createdBy !== user?.id;
+  const canScore = isMine && !isSubmitted && !isEnded;
+
+  const holes: any[] = course.holes || [];
+  const tee = teeOf(tournament, course);
+  const round = roundStats(holes, scores, handicap);
+  const playerName = isMine ? 'you' : viewingPlayer?.username || 'Player';
+  const target = { tournamentId, courseId: course.id, playerId, sessionToken };
+
+  const setScore = (number: number, score: number | null, pickedUp = false) => {
+    setPickups(prev => ({ ...prev, [number]: pickedUp }));
+    saveScore(target, number, score);
+  };
+  const setScoreAndClose = (number: number, score: number, pickedUp = false) => {
+    setScore(number, score, pickedUp);
+    setOpenHole(null);
   };
 
-  // Outbox key for this player's hole (or handicap), shared with GroupScorecard
-  const keyFor = (holeNumber?: number) => `score|${tournamentId}|${course.id}|${currentPlayer?.id}|${holeNumber ?? 'hcp'}`;
-
-  const loadScores = async () => {
-    // Use pre-loaded scores (e.g. for guest players whose scores live on the scorecard)
-    if (preloadedScores !== undefined) {
-      setScores(preloadedScores);
-      if (preloadedHandicap !== undefined) setCourseHandicap(String(preloadedHandicap));
-      return;
-    }
-
-    if (!tournamentId || !currentPlayer || !sessionToken) return;
-
-    try {
-      const response = await fetch(API_ENDPOINTS.tournamentDetail(tournamentId), {
-        headers: {
-          'Authorization': `Bearer ${sessionToken}`,
-        },
-      });
-
-      const data = await response.json();
-
-      if (data.success) {
-        const playerScores = { ...(data.tournament.scores?.[currentPlayer.id]?.[course.id] || {}) };
-        // Keep this device's changes that haven't reached the server yet
-        (course.holes || []).forEach((hole: Hole, i: number) => {
-          const holeNumber = hole.number || (i + 1);
-          const pending = pendingValue(keyFor(holeNumber));
-          if (pending === undefined) return;
-          if (pending.score === null) delete playerScores[holeNumber];
-          else playerScores[holeNumber] = pending.score;
-        });
-        setScores(playerScores);
-
-        // Course handicap; on your own card with none set yet, your handicap index is the starting point
-        // (the server sets the same when your first score here is saved)
-        const playerCourseHandicap = pendingValue(keyFor())?.courseHandicap ?? data.tournament.handicaps?.[currentPlayer.id]?.[course.id];
-        if (playerCourseHandicap !== undefined) {
-          setCourseHandicap(playerCourseHandicap.toString());
-        } else if (isViewingOwnScorecard && typeof user?.handicapIndex === 'number') {
-          setCourseHandicap(String(Math.min(54, Math.max(0, Math.round(user.handicapIndex)))));
-        }
-      }
-    } catch (error) {
-      console.error('Error loading scores:', error);
-    }
-  };
-
-  // Shows the score straight away; the outbox gets it to the server (retrying if the signal drops).
-  // A null score clears the hole.
-  const saveScore = (holeNumber: number, score: number | null) => {
-    if (!tournamentId || !user || !sessionToken) {
-      showAlert('Not signed in', 'Sign in again to save scores.');
-      return;
-    }
-
-    setScores(prev => {
-      const next = { ...prev };
-      if (score === null) delete next[holeNumber];
-      else next[holeNumber] = score;
-      return next;
-    });
-    queueSave(keyFor(holeNumber), API_ENDPOINTS.saveScore(tournamentId, course.id, holeNumber), { score }, sessionToken);
-  };
-
-  const saveCourseHandicap = (handicap: number) => {
-    if (!tournamentId || !user || !sessionToken) {
-      return;
-    }
-    queueSave(keyFor(), API_ENDPOINTS.saveHandicap(tournamentId, course.id), { courseHandicap: handicap }, sessionToken);
-  };
-
-  const handleScoreChange = (holeNumber: number, scoreText: string) => {
-    const score = parseInt(scoreText);
-    if (!isNaN(score) && score >= 1 && score <= 20) {
-      saveScore(holeNumber, score);
-    } else if (scoreText === '') {
-      saveScore(holeNumber, null);
-    }
-  };
-
-  const handleHandicapChange = (handicapText: string) => {
-    setCourseHandicap(handicapText);
-
-    const handicap = parseInt(handicapText);
-    if (!isNaN(handicap) && handicap >= 0 && handicap <= 54) {
-      saveCourseHandicap(handicap);
-    }
-  };
-
-  // A handicap that hasn't been entered counts as 0, as on the leaderboards
-  const handicapValue = parseInt(courseHandicap) || 0;
-  const round = roundStats(course.holes || [], scores, handicapValue);
-
-  const renderHoles = (holes: Hole[], startIndex: number = 0) => {
+  const renderHole = (hole: any, index: number, isLast: boolean) => {
+    const number = holeNumberOf(hole, index);
+    const raw = scores[number];
+    const score = isScored(raw) ? raw : undefined;
+    const pickedUp = score !== undefined && !!pickups[number];
+    const yards = yardsOf(hole, index, tee);
+    const strokes = strokesReceived(handicap, hole.handicap);
+    const isOpen = canScore && openHole === number;
+    const entry = { hole, score, pickedUp, handicap: handicap ?? 0, playerName: `hole ${number}`, onPickUp: (value: number) => setScoreAndClose(number, value, true) };
     return (
-      <ScrollView horizontal showsHorizontalScrollIndicator={true} contentContainerStyle={{ flexGrow: 1 }}>
-        <View style={styles.holesContainer}>
-          {holes.map((hole, index) => {
-            const holeNumber = hole.number || (startIndex + index + 1);
-            const userScore = scores[holeNumber];
-            const teeHole = tee?.holes?.[startIndex + index];
-            const points = stablefordPoints(userScore, hole.par, hole.handicap, handicapValue);
-            const look = userScore && hole.par ? scoreLook(userScore, hole.par) : null;
-
-            return (
-              <View key={holeNumber} style={styles.holeCard}>
-                <Text style={styles.holeNumberText}>{holeNumber}</Text>
-                <Text style={styles.holeLabel}>Hole</Text>
-
-                <Text style={styles.parText}>{hole.par}</Text>
-                <Text style={styles.holeLabel}>Par</Text>
-
-                <Text style={styles.hcpText}>{hole.handicap || '-'}</Text>
-                <Text style={styles.holeLabel}>SI</Text>
-
-                {teeHole?.yardage && (
-                  <>
-                    <Text style={styles.yardageText}>{teeHole.yardage}</Text>
-                    <Text style={styles.holeLabel}>Yds</Text>
-                  </>
-                )}
-
-                {isViewingOwnScorecard ? (
-                  <TextInput
-                    style={[
-                      styles.scoreInput,
-                      look?.fill ? { backgroundColor: look.fill, borderColor: look.fill, color: look.text } : null,
-                    ]}
-                    value={userScore ? userScore.toString() : ''}
-                    onChangeText={(text) => handleScoreChange(holeNumber, text)}
-                    keyboardType="numeric"
-                    maxLength={2}
-                    placeholder="-"
-                    placeholderTextColor={colors.placeholder}
-                    returnKeyType="done"
-                    selectTextOnFocus={true}
-                    autoCorrect={false}
-                    autoCapitalize="none"
-                    accessibilityLabel={`Score for hole ${holeNumber}`}
-                  />
-                ) : (
-                  <View style={styles.readOnlyScore}>
-                    {userScore ? (
-                      <ScoreMark score={userScore} par={hole.par} size={44} />
-                    ) : (
-                      <Text style={styles.scoreText}>-</Text>
-                    )}
-                  </View>
-                )}
-                <Text style={styles.holeLabel}>Score</Text>
-
-                <Text style={[styles.stablefordText, points > 0 && styles.stablefordTextFilled]}>
-                  {userScore ? points : '-'}
-                </Text>
-                <Text style={styles.holeLabel}>Points</Text>
-              </View>
-            );
-          })}
+      <View key={number} style={[styles.hole, isLast && { borderBottomWidth: 0 }, isOpen && styles.holeOpen]}>
+        <View style={styles.holeRow}>
+          <TouchableOpacity
+            style={styles.holeInfo}
+            onPress={() => setOpenHole(isOpen ? null : number)}
+            disabled={!canScore}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={`Hole ${number}, quick scores`}
+          >
+            <Text style={styles.holeNumber}>{number}</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.holePar}>Par {hole.par || '–'}{yards ? `, ${yards} yds` : ''}</Text>
+              <Text style={styles.holeMeta}>
+                SI {hole.handicap || '–'}{strokes > 0 ? <Text style={styles.strokes}>{`   ${plural(strokes, 'stroke')}`}</Text> : null}
+              </Text>
+            </View>
+          </TouchableOpacity>
+          {canScore ? <ScoreStepper {...entry} onChange={value => setScore(number, value)} /> : <ScoreSlot hole={hole} score={score} pickedUp={pickedUp} />}
+          <Text style={[styles.points, score === undefined && { color: colors.placeholder }]}>
+            {score === undefined ? '–' : stablefordPoints(score, hole.par, hole.handicap, handicap)}
+          </Text>
         </View>
-      </ScrollView>
+        {isOpen && <QuickScores {...entry} onPick={value => setScoreAndClose(number, value)} onClear={() => setScore(number, null)} />}
+      </View>
     );
   };
 
-  const playerLabel = isViewingOwnScorecard ? 'Your card' : `${currentPlayer?.username}'s card`;
+  const nines = [{ title: holes.length > 9 ? 'Front nine' : 'Holes', start: 0 }, ...(holes.length > 9 ? [{ title: 'Back nine', start: 9 }] : [])];
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 32 }}>
+    <View style={styles.container}>
       <SaveStatusBanner />
       <ClubHeader
         onBack={() => navigation.goBack()}
-        eyebrow={(tournamentName || '').toUpperCase()}
         title={course.name}
-        meta={`${playerLabel}${tee ? ` · ${tee.name} tees` : ''}`}
+        meta={`${isMine ? 'Your card' : `${viewingPlayer?.username}'s card`}${tee?.name ? `, ${tee.name} tees` : ''}`}
       />
-
-      {/* Course Summary */}
-      <View style={styles.summary}>
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>PAR</Text>
-          <Text style={styles.summaryValue}>{course.totalPar}</Text>
-        </View>
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>SCORE</Text>
-          <Text style={styles.summaryValue}>
-            {round.holesPlayed > 0 ? `${round.gross}` : '-'}
-          </Text>
-          {round.holesPlayed > 0 && (
-            <Text style={styles.summaryNote}>{formatToPar(round.toPar)}{round.complete ? '' : ` thru ${round.holesPlayed}`}</Text>
-          )}
-        </View>
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>POINTS</Text>
-          <Text style={styles.summaryValue}>{round.holesPlayed > 0 ? round.points : '-'}</Text>
-        </View>
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>HCP</Text>
-          {isViewingOwnScorecard ? (
-            <TextInput
-              style={styles.handicapInput}
-              value={courseHandicap}
-              onChangeText={handleHandicapChange}
-              keyboardType="numeric"
-              maxLength={2}
-              placeholder="0"
-              placeholderTextColor={colors.placeholder}
-              returnKeyType="done"
-              selectTextOnFocus={true}
-              autoCorrect={false}
-              autoCapitalize="none"
-              accessibilityLabel="Course handicap"
-            />
-          ) : (
-            <Text style={styles.summaryValue}>{courseHandicap || '0'}</Text>
-          )}
-        </View>
-      </View>
-
-      <View style={styles.segment}>
-        {([['detail', 'Hole by hole'], ['simple', 'Whole round']] as const).map(([key, label]) => (
-          <TouchableOpacity
-            key={key}
-            style={[styles.segmentItem, view === key && styles.segmentItemActive]}
-            onPress={() => switchView(key)}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.segmentText, view === key && styles.segmentTextActive]}>{label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {view === 'simple' ? (
-        <View style={styles.simpleWrap}>
-          <RoundCard
-            holes={course.holes || []}
-            rows={[{ id: currentPlayer?.id || 'me', name: isViewingOwnScorecard ? 'You' : currentPlayer?.username || 'Score', scores }]}
-          />
-        </View>
-      ) : (
-        <>
-          <View style={styles.nineSection}>
-            <Text style={styles.nineTitle}>Front 9</Text>
-            {renderHoles(course.holes?.slice(0, 9) || [], 0)}
+      <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 32 }}>
+        <View style={styles.summary}>
+          <View style={styles.summaryItem}>
+            <Text style={styles.summaryLabel}>Score</Text>
+            <Text style={styles.summaryValue}>{round.holesPlayed > 0 ? round.gross : '–'}</Text>
           </View>
-          {course.holes?.length > 9 && (
-            <View style={styles.nineSection}>
-              <Text style={styles.nineTitle}>Back 9</Text>
-              {renderHoles(course.holes.slice(9), 9)}
+          <View style={styles.summaryItem}>
+            <Text style={styles.summaryLabel}>To par</Text>
+            <Text style={styles.summaryValue}>{round.holesPlayed > 0 ? formatToPar(round.toPar) : '–'}</Text>
+          </View>
+          <View style={styles.summaryItem}>
+            <Text style={styles.summaryLabel}>Points</Text>
+            <Text style={styles.summaryValue}>{round.holesPlayed > 0 ? round.points : '–'}</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.summaryItem}
+            onPress={() => setEditingHandicap(true)}
+            disabled={!canScore}
+            accessibilityRole="button"
+            accessibilityLabel="Change course handicap"
+          >
+            <Text style={styles.summaryLabel}>Handicap</Text>
+            <Text style={[styles.summaryValue, canScore && { textDecorationLine: 'underline' }]}>{handicap ?? (canScore ? 'Set' : '–')}</Text>
+          </TouchableOpacity>
+        </View>
+
+        {isMine && (isSubmitted || isEnded) && (
+          <View style={styles.locked}>
+            <Icon name="lock" size={16} color={colors.green} />
+            <Text style={styles.lockedText}>
+              {isEnded ? 'The tournament has finished, so scores are locked.' : "Your group's scorecard has been submitted. Re-open it from the course to change a score."}
+            </Text>
+          </View>
+        )}
+
+        <Segment<CardView>
+          style={{ marginTop: 12 }}
+          options={[{ key: 'detail', label: 'Hole by hole' }, { key: 'simple', label: 'Whole round' }]}
+          value={view}
+          onChange={next => { setView(next); writeStored(VIEW_KEY, next); }}
+        />
+
+        {view === 'simple' ? (
+          <View style={{ marginTop: 12 }}>
+            <RoundCard holes={holes} rows={[{ id: playerId, name: isMine ? 'You' : viewingPlayer?.username || 'Score', scores }]} />
+          </View>
+        ) : nines.map(nine => {
+          const part = nine.start === 0 && holes.length > 9 ? holes.slice(0, 9) : holes.slice(nine.start);
+          const partScores = roundStats(part.map((hole, i) => ({ ...hole, number: holeNumberOf(hole, nine.start + i) })), scores, handicap);
+          return (
+            <View key={nine.title} style={styles.nine}>
+              <View style={styles.nineHead}>
+                <Text style={styles.nineTitle}>{nine.title}</Text>
+                <Text style={styles.nineTotal}>
+                  {partScores.holesPlayed > 0 ? `${partScores.gross} (${formatToPar(partScores.toPar)}), ${plural(partScores.points, 'pt')}` : `Par ${part.reduce((sum, hole) => sum + (hole.par || 0), 0)}`}
+                </Text>
+              </View>
+              {part.map((hole, i) => renderHole(hole, nine.start + i, i === part.length - 1))}
             </View>
-          )}
-        </>
+          );
+        })}
+        {canScore && view === 'detail' && <Text style={styles.hint}>Tap a hole for quick scores. Hold + to pick up. Points are on the right.</Text>}
+      </ScrollView>
+
+      {editingHandicap && (
+        <HandicapDialog playerName={playerName} handicap={handicap} onSave={value => saveHandicap(target, value)} onClose={() => setEditingHandicap(false)} />
       )}
-    </ScrollView>
+    </View>
   );
 }
 
@@ -333,170 +201,128 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.ground,
   },
+  loading: {
+    marginTop: 24,
+    fontSize: 15,
+    color: colors.muted,
+  },
   summary: {
     flexDirection: 'row',
-    marginHorizontal: 16,
-    marginTop: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 8,
     backgroundColor: colors.surface,
-    borderRadius: radius.lg,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingVertical: 12,
   },
   summaryItem: {
     flex: 1,
     alignItems: 'center',
   },
   summaryLabel: {
-    fontSize: 10,
-    letterSpacing: 1.8,
-    fontWeight: '600',
+    fontSize: 13,
     color: colors.muted,
-    marginBottom: 4,
   },
   summaryValue: {
-    fontFamily: fonts.display,
-    fontSize: 28,
-    fontWeight: '600',
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700',
     color: colors.ink,
-    lineHeight: 32,
+    marginTop: 2,
   },
-  summaryNote: {
-    fontSize: 12,
-    color: colors.muted,
-  },
-  handicapInput: {
-    width: 56,
-    height: 40,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.sm,
-    textAlign: 'center',
-    fontFamily: fonts.display,
-    fontSize: 24,
-    fontWeight: '600',
-    color: colors.ink,
-    backgroundColor: colors.ground,
-  },
-  segment: {
+  locked: {
     flexDirection: 'row',
-    marginHorizontal: 16,
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: radius.control,
+    backgroundColor: colors.greenSoft,
+  },
+  lockedText: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 19,
+    color: colors.ink,
+  },
+  nine: {
     marginTop: 14,
-    backgroundColor: colors.surfaceSunk,
-    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderRadius: radius.card,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 3,
+    overflow: 'hidden',
   },
-  segmentItem: {
-    flex: 1,
-    minHeight: 38,
-    borderRadius: radius.pill,
+  nineHead: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentItemActive: {
-    backgroundColor: colors.green,
-  },
-  segmentText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  segmentTextActive: {
-    color: colors.cream,
-  },
-  simpleWrap: {
-    padding: 12,
-    paddingTop: 14,
-  },
-  nineSection: {
-    paddingHorizontal: 16,
-    paddingTop: 18,
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    minHeight: 42,
+    backgroundColor: colors.surfaceSunk,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
   },
   nineTitle: {
-    fontSize: 11,
-    letterSpacing: 2.5,
-    fontWeight: '600',
-    color: colors.muted,
-    marginBottom: 8,
-    paddingHorizontal: 4,
-  },
-  holesContainer: {
-    flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: 8,
-    gap: 6,
-  },
-  holeCard: {
-    backgroundColor: colors.surfaceSunk,
-    borderRadius: radius.sm,
-    paddingVertical: 10,
-    paddingHorizontal: 6,
-    minWidth: 62,
-    alignItems: 'center',
-  },
-  holeNumberText: {
-    fontFamily: fonts.display,
-    fontSize: 22,
-    fontWeight: '600',
-    color: colors.green,
-  },
-  parText: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
     color: colors.ink,
   },
-  hcpText: {
+  nineTotal: {
     fontSize: 14,
     color: colors.muted,
   },
-  yardageText: {
-    fontSize: 12,
-    color: colors.muted,
+  hole: {
+    paddingVertical: 6,
+    paddingLeft: 14,
+    paddingRight: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.hairline,
   },
-  holeLabel: {
-    fontSize: 10,
-    color: colors.muted,
-    marginBottom: 6,
-    textTransform: 'uppercase',
-    fontWeight: '600',
-    letterSpacing: 0.6,
+  holeOpen: {
+    backgroundColor: colors.brassSoft,
   },
-  scoreInput: {
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: 9,
-    width: 46,
-    height: 46,
-    textAlign: 'center',
-    fontFamily: fonts.display,
-    fontSize: 24,
-    fontWeight: '600',
-    color: colors.ink,
-    backgroundColor: colors.surface,
-    marginBottom: 2,
-    paddingHorizontal: 0,
-    paddingVertical: 0,
-  },
-  readOnlyScore: {
-    width: 48,
-    height: 48,
-    justifyContent: 'center',
+  holeRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 2,
+    gap: 6,
   },
-  scoreText: {
-    fontSize: 16,
-    color: colors.placeholder,
+  holeInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 48,
   },
-  stablefordText: {
-    fontFamily: fonts.display,
-    fontSize: 20,
+  holeNumber: {
+    width: 26,
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  holePar: {
+    fontSize: 15,
+    color: colors.ink,
+  },
+  holeMeta: {
+    fontSize: 13,
+    color: colors.muted,
+    marginTop: 1,
+  },
+  strokes: {
     fontWeight: '600',
-    color: colors.placeholder,
-  },
-  stablefordTextFilled: {
     color: colors.brass,
+  },
+  points: {
+    width: 24,
+    textAlign: 'right',
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  hint: {
+    fontSize: 13,
+    color: colors.muted,
+    textAlign: 'center',
+    marginTop: 12,
   },
 });

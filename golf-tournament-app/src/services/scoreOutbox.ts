@@ -40,6 +40,8 @@ let authExpired = false;
 let rejection: OutboxState['rejection'] = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
+let whenSaved: ((key: string) => void) | null = null;
+export const onSaved = (listener: (key: string) => void) => { whenSaved = listener; };
 
 const persist = () => {
   try {
@@ -84,6 +86,7 @@ const send = async (key: string): Promise<void> => {
       failed.delete(key);
       if (failed.size === 0) authExpired = false;
       if (entries[key] === entry) delete entries[key];
+      whenSaved?.(key);
     } else if (response.status === 401 || response.status === 429 || response.status >= 500) {
       failed.add(key);
       authExpired = response.status === 401;
@@ -116,8 +119,8 @@ export const queueSave = (key: string, url: string, body: any, token: string) =>
   notify();
 };
 
-// The body of a save that hasn't reached the server yet, so screens can show it after reloading
-export const pendingValue = (key: string): any => entries[key]?.body;
+// Saves that haven't reached the server yet, so screens can show them after reloading
+export const pendingSaves = (): { key: string; body: any }[] => Object.entries(entries).map(([key, entry]) => ({ key, body: entry.body }));
 
 export const retryNow = () => {
   if (retryTimer) {

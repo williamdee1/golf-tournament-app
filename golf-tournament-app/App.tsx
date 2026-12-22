@@ -10,12 +10,15 @@ import GroupScorecard from './src/screens/GroupScorecard';
 import FullLeaderboard from './src/screens/FullLeaderboard';
 import RoundLeaderboard from './src/screens/RoundLeaderboard';
 import SeriesScreen from './src/screens/SeriesScreen';
-import { colors, loadWebFonts } from './src/theme';
+import PlayerStats from './src/screens/PlayerStats';
+import DialogHost from './src/components/DialogHost';
+import { clearSavedTournaments } from './src/services/tournamentStore';
+import { startOfflineSupport } from './src/services/webApp';
+import { colors } from './src/theme';
 
 const isWeb = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 
-loadWebFonts();
-
+startOfflineSupport();
 
 type HistoryState = { appNav: true; screen: string; params: any; index: number };
 
@@ -51,7 +54,7 @@ export default function App() {
   };
 
   const openLinkedTournament = () => {
-    const params = { tournamentId: linkedTournamentIdRef.current, tournamentName: '', isExisting: true };
+    const params = { tournamentId: linkedTournamentIdRef.current, tournamentName: '' };
     linkedTournamentIdRef.current = null;
     replaceScreen('TournamentDetail', params);
   };
@@ -101,6 +104,8 @@ export default function App() {
   }, []);
 
   const handleLogin = (userData: any, token: string) => {
+    // Another person's tournaments shouldn't show, even for a moment
+    if (userData.id !== user?.id) clearSavedTournaments();
     if (isWeb) {
       try {
         localStorage.setItem('golf_user', JSON.stringify(userData));
@@ -118,6 +123,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    clearSavedTournaments();
     if (isWeb) {
       try {
         localStorage.removeItem('golf_user');
@@ -165,7 +171,7 @@ export default function App() {
 
   const renderScreen = () => {
     if (!user) {
-      return <LoginScreen navigation={navigation} onLogin={handleLogin} />;
+      return <LoginScreen onLogin={handleLogin} invited={!!linkedTournamentIdRef.current} />;
     }
 
     switch (currentScreen) {
@@ -184,8 +190,8 @@ export default function App() {
         return <SeriesScreen navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
       case 'RoundLeaderboard':
         return <RoundLeaderboard navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
-      case 'login':
-        return <LoginScreen navigation={navigation} onLogin={handleLogin} />;
+      case 'PlayerStats':
+        return <PlayerStats key={(screenParams as any).playerId} navigation={navigation} route={{ params: screenParams }} user={user} sessionToken={sessionToken} />;
       default:
         return <HomeScreen navigation={navigation} user={user} sessionToken={sessionToken} onLogout={handleLogout} onSwitchAccount={handleLogin} />;
     }
@@ -196,7 +202,8 @@ export default function App() {
       <View style={styles.page}>
         {renderScreen()}
       </View>
-      <StatusBar style="auto" />
+      <DialogHost />
+      <StatusBar style="light" />
     </View>
   );
 }
@@ -204,7 +211,7 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#E8E2D3',
+    backgroundColor: '#E2E6DF',
   },
   // On a wide (desktop) browser keep the app phone-to-tablet width rather than stretching
   page: {

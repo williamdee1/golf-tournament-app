@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TextInput } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import Text from '../components/Text';
-import { ClubHeader, SectionHeader, Button, Icon } from '../components/ui';
-import { colors, fonts, radius } from '../theme';
+import { ClubHeader, HeaderButton, SectionHeader, Button, Icon, Dialog, ErrorBox, ErrorText, Field } from '../components/ui';
+import { colors, radius } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
+import { api } from '../services/api';
+import { plural } from '../utils/courses';
 import { AppNavigation, AppRoute } from '../navigation/types';
 
 type Props = {
@@ -22,199 +24,129 @@ type SeriesData = {
 };
 
 // A competition across all its seasons (e.g. LIT 2026, LIT 2027): every season, and each player's overall record
-export default function SeriesScreen({ navigation, route, sessionToken }: Props) {
+export default function SeriesScreen({ navigation, route, user, sessionToken }: Props) {
   const { tournamentId } = route.params;
   const [data, setData] = useState<SeriesData | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  // Holding the competition's name on the tournament page comes straight here to rename it
+  const [nameDraft, setNameDraft] = useState<string | null>(route.params.rename ? route.params.seriesName || '' : null);
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameError, setRenameError] = useState('');
 
-  const load = async () => {
-    setLoading(true);
+  const load = useCallback(async () => {
     setError('');
-    try {
-      const response = await fetch(API_ENDPOINTS.tournamentSeries(tournamentId), {
-        headers: { 'Authorization': `Bearer ${sessionToken}` },
-      });
-      const json = await response.json();
-      if (json.success) setData(json);
-      else setError(json.error || 'Could not load the competition.');
-    } catch (err) {
-      setError('No connection. Check your signal and try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-  }, []);
+    const result = await api(API_ENDPOINTS.tournamentSeries(tournamentId), sessionToken);
+    if (result.ok) setData(result.data);
+    else setError(result.error);
+  }, [tournamentId, sessionToken]);
+  useEffect(() => { load(); }, [load]);
 
   const rename = async () => {
-    if (nameDraft === null) return;
     setIsRenaming(true);
     setRenameError('');
-    try {
-      const response = await fetch(API_ENDPOINTS.seriesName(tournamentId), {
-        method: 'PUT',
-        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: nameDraft }),
-      });
-      const json = await response.json();
-      if (json.success) {
-        setData(prev => (prev ? { ...prev, seriesName: json.seriesName } : prev));
-        setNameDraft(null);
-      } else {
-        setRenameError(json.error || 'Could not rename the competition.');
-      }
-    } catch (err) {
-      setRenameError('No connection. Please try again.');
-    } finally {
-      setIsRenaming(false);
-    }
+    const result = await api(API_ENDPOINTS.seriesName(tournamentId), sessionToken, 'PUT', { name: nameDraft });
+    setIsRenaming(false);
+    if (!result.ok) return setRenameError(result.error);
+    setData(prev => (prev ? { ...prev, seriesName: result.data.seriesName } : prev));
+    setNameDraft(null);
   };
 
-  const title = data?.seriesName || route.params.seriesName || 'Competition';
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 40 }}>
-      <ClubHeader
-        onBack={() => navigation.goBack()}
-        eyebrow="COMPETITION"
-        title={title}
-        meta={data ? `${plural(data.totals.seasons, 'season')} · ${plural(data.players.length, 'player')}` : undefined}
-      />
+    <View style={styles.container}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+        <ClubHeader
+          large
+          onBack={() => navigation.goBack()}
+          title={data?.seriesName || route.params.seriesName || 'Competition'}
+          meta={data ? `${plural(data.totals.seasons, 'season')}, ${plural(data.totals.rounds, 'round')}, ${plural(data.totals.birdies, 'birdie')}, ${plural(data.totals.eagles, 'eagle')}` : undefined}
+          right={data?.canRename ? <HeaderButton icon="edit-2" label="Rename" onPress={() => { setRenameError(''); setNameDraft(data.seriesName); }} /> : undefined}
+        />
 
-      <View style={styles.body}>
-        {loading && !data && (
-          <View style={styles.loading}><ActivityIndicator color={colors.green} /></View>
-        )}
-        {!!error && (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{error}</Text>
-            <Button label="Try again" onPress={load} style={{ alignSelf: 'flex-start' }} />
-          </View>
-        )}
+        <View style={styles.body}>
+          {!data && !error && <Text style={styles.note}>Loading...</Text>}
+          {!!error && <ErrorBox message={error} onRetry={load} />}
 
-        {data && (
-          <>
-            {data.canRename && (
-              <TouchableOpacity
-                style={styles.renameLink}
-                onPress={() => { setRenameError(''); setNameDraft(data.seriesName); }}
-                accessibilityLabel="Rename the competition"
-              >
-                <Icon name="edit-2" size={14} color={colors.brass} />
-                <Text style={styles.renameText}>Rename</Text>
-              </TouchableOpacity>
-            )}
-
-            <View style={styles.tiles}>
-              {[
-                ['SEASONS', data.totals.seasons],
-                ['ROUNDS', data.totals.rounds],
-                ['BIRDIES', data.totals.birdies],
-                ['EAGLES', data.totals.eagles],
-              ].map(([label, value]) => (
-                <View key={label as string} style={styles.tile}>
-                  <Text style={styles.tileValue}>{value}</Text>
-                  <Text style={styles.tileLabel}>{label}</Text>
-                </View>
-              ))}
-            </View>
-
-            <View style={styles.section}>
-              <SectionHeader title="SEASONS" />
-              <View style={styles.card}>
-                {[...data.seasons].reverse().map((season, index, list) => (
-                  <TouchableOpacity
-                    key={season.id}
-                    style={[styles.seasonRow, index < list.length - 1 && styles.divider]}
-                    onPress={() => navigation.navigate('TournamentDetail', { tournamentId: season.id, tournamentName: season.name, isExisting: true })}
-                    activeOpacity={0.7}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <View style={styles.seasonTitleRow}>
+          {data && (
+            <>
+              <View style={styles.section}>
+                <SectionHeader title="Seasons" />
+                <View style={styles.card}>
+                  {[...data.seasons].reverse().map((season, index, list) => (
+                    <TouchableOpacity
+                      key={season.id}
+                      style={[styles.seasonRow, index < list.length - 1 && styles.divider]}
+                      onPress={() => navigation.navigate('TournamentDetail', { tournamentId: season.id, tournamentName: season.name })}
+                      accessibilityRole="button"
+                      activeOpacity={0.7}
+                    >
+                      <View style={{ flex: 1 }}>
                         <Text style={styles.seasonName}>{season.name}</Text>
-                        {season.status !== 'completed' && <Text style={styles.liveTag}>IN PROGRESS</Text>}
-                      </View>
-                      <Text style={styles.seasonMeta}>
-                        {plural(season.courses, 'course')} · {plural(season.players, 'player')} · {season.format}
-                      </Text>
-                      {season.leader ? (
-                        <Text style={styles.seasonWinner}>
-                          {season.status === 'completed' ? 'Winner' : 'Leading'}: <Text style={styles.seasonWinnerName}>{season.leader.username}</Text> · {season.leader.value}
+                        <Text style={styles.seasonLeader}>
+                          {season.leader ? `${season.status === 'completed' ? 'Won by' : 'Led by'} ${season.leader.username}, ${season.leader.value}` : 'No finished rounds yet'}
                         </Text>
-                      ) : (
-                        <Text style={styles.seasonMeta}>No finished rounds yet</Text>
-                      )}
-                    </View>
-                    <Icon name="chevron-right" size={20} color={colors.muted} />
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-
-            <View style={styles.section}>
-              <SectionHeader title="ALL-TIME" />
-              <View style={styles.card}>
-                <View style={[styles.statRow, styles.statHead]}>
-                  <Text style={[styles.headText, { flex: 1 }]}>Player</Text>
-                  <Text style={[styles.headText, styles.num]}>Avg pts</Text>
-                  <Text style={[styles.headText, styles.num]}>Rounds</Text>
-                  <Text style={[styles.headText, styles.num]}>Birdies</Text>
-                  <Text style={[styles.headText, styles.numNarrow]}>Wins</Text>
+                        <Text style={styles.meta}>{plural(season.courses, 'course')}, {plural(season.players, 'player')}. {season.format}.</Text>
+                      </View>
+                      <Icon name="chevron-right" size={20} color={colors.muted} />
+                    </TouchableOpacity>
+                  ))}
                 </View>
-                {data.players.map((player, index) => (
-                  <View key={player.id} style={[styles.statRow, index < data.players.length - 1 && styles.divider]}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.playerName} numberOfLines={1}>{player.username}</Text>
-                      <Text style={styles.playerSub}>
-                        {plural(player.seasons, 'season')}{player.bestRound !== null ? ` · best ${player.bestRound}` : ''}
-                      </Text>
-                    </View>
-                    <Text style={[styles.bigNum, styles.num]}>{player.avgPoints === null ? '-' : player.avgPoints.toFixed(1)}</Text>
-                    <Text style={[styles.smallNum, styles.num]}>{player.rounds}</Text>
-                    <Text style={[styles.smallNum, styles.num]}>{player.birdies}{player.eagles > 0 ? '*' : ''}</Text>
-                    <Text style={[styles.smallNum, styles.numNarrow]}>{player.wins || '-'}</Text>
-                  </View>
-                ))}
               </View>
-              <Text style={styles.note}>
-                Avg pts is the average Stableford score per finished round, across every season whatever its format; "best" is the highest. Birdies count every hole played; * = an eagle or better. Wins are finished seasons only.
-              </Text>
-            </View>
+
+              <View style={styles.section}>
+                <SectionHeader title="All-time" />
+                <View style={styles.card}>
+                  <View style={[styles.statRow, styles.headRow]}>
+                    <Text style={[styles.headText, { flex: 1 }]}>Player</Text>
+                    <Text style={[styles.headText, styles.number]}>Rounds</Text>
+                    <Text style={[styles.headText, styles.number]}>Birdies</Text>
+                    <Text style={[styles.headText, styles.number]}>Wins</Text>
+                    <Text style={[styles.headText, styles.number]}>Avg pts</Text>
+                  </View>
+                  {data.players.map((player, index) => (
+                    <TouchableOpacity
+                      key={player.id}
+                      style={[styles.statRow, index < data.players.length - 1 && styles.divider, player.id === user?.id && styles.mine]}
+                      onPress={() => navigation.navigate('PlayerStats', { playerId: player.id, playerName: player.username })}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${player.username}, stats`}
+                      activeOpacity={0.7}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.playerName} numberOfLines={2}>{player.username}</Text>
+                        <Text style={styles.meta}>{player.bestRound !== null ? `Best round ${player.bestRound}` : plural(player.seasons, 'season')}</Text>
+                      </View>
+                      <Text style={[styles.value, styles.number]}>{player.rounds}</Text>
+                      <Text style={[styles.value, styles.number]}>{player.birdies}{player.eagles > 0 ? '*' : ''}</Text>
+                      <Text style={[styles.value, styles.number]}>{player.wins || '–'}</Text>
+                      <Text style={[styles.average, styles.number]}>{player.avgPoints === null ? '–' : player.avgPoints.toFixed(1)}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={styles.note}>
+                  Avg pts is the average Stableford score per finished round, whatever each season's scoring. Best round is in Stableford points. Birdies count every hole played, and * is an eagle or better. Wins are from finished seasons, joint wins included. Tap a player for their stats.
+                </Text>
+              </View>
+            </>
+          )}
+        </View>
+      </ScrollView>
+
+      <Dialog
+        visible={nameDraft !== null}
+        onClose={() => setNameDraft(null)}
+        title="Rename competition"
+        subtitle={'The name for all its seasons together, such as "LIT" for LIT 2026 and LIT 2027.'}
+        actions={(
+          <>
+            <Button variant="secondary" label="Cancel" onPress={() => setNameDraft(null)} style={{ flex: 1 }} />
+            <Button label={isRenaming ? 'Saving...' : 'Save'} onPress={rename} disabled={isRenaming || !(nameDraft || '').trim()} style={{ flex: 1 }} />
           </>
         )}
-      </View>
-
-      <Modal visible={nameDraft !== null} animationType="slide" transparent onRequestClose={() => setNameDraft(null)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Rename competition</Text>
-            <Text style={styles.modalSubtitle}>The name for all its seasons together, e.g. "LIT" for LIT 2026 and LIT 2027.</Text>
-            <TextInput
-              style={styles.input}
-              value={nameDraft || ''}
-              onChangeText={setNameDraft}
-              onSubmitEditing={rename}
-              maxLength={60}
-              autoFocus
-              placeholder="Competition name"
-              placeholderTextColor={colors.placeholder}
-            />
-            {!!renameError && <Text style={[styles.errorText, { marginBottom: 12 }]}>{renameError}</Text>}
-            <View style={styles.modalActions}>
-              <Button variant="secondary" label="Cancel" onPress={() => setNameDraft(null)} style={{ flex: 1 }} />
-              <Button label={isRenaming ? 'Saving...' : 'Save'} onPress={rename} disabled={isRenaming || !(nameDraft || '').trim()} style={{ flex: 1 }} />
-            </View>
-          </View>
-        </View>
-      </Modal>
-    </ScrollView>
+      >
+        <Field style={{ marginTop: 16 }} value={nameDraft || ''} onChangeText={setNameDraft} onSubmitEditing={rename} maxLength={60} autoFocus accessibilityLabel="Competition name" />
+        <ErrorText>{renameError}</ErrorText>
+      </Dialog>
+    </View>
   );
 }
 
@@ -224,69 +156,17 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ground,
   },
   body: {
-    paddingHorizontal: 16,
-  },
-  loading: {
-    paddingVertical: 40,
-    alignItems: 'center',
-  },
-  errorBox: {
-    marginTop: 18,
-    padding: 16,
-    borderRadius: radius.md,
-    backgroundColor: colors.dangerSoft,
-    gap: 12,
-  },
-  errorText: {
-    color: colors.danger,
-    fontSize: 14,
-  },
-  renameLink: {
-    alignSelf: 'flex-end',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    minHeight: 44,
-    paddingHorizontal: 4,
-  },
-  renameText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.brass,
-  },
-  tiles: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 4,
-  },
-  tile: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  tileValue: {
-    fontFamily: fonts.display,
-    fontSize: 30,
-    fontWeight: '600',
-    color: colors.ink,
-    lineHeight: 34,
-  },
-  tileLabel: {
-    fontSize: 10,
-    letterSpacing: 1.8,
-    fontWeight: '600',
-    color: colors.muted,
-    marginTop: 2,
+    paddingHorizontal: 12,
   },
   section: {
-    marginTop: 26,
+    marginTop: 20,
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    paddingHorizontal: 16,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
   },
   divider: {
     borderBottomWidth: 1,
@@ -296,133 +176,71 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingVertical: 14,
-  },
-  seasonTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+    paddingVertical: 12,
+    paddingLeft: 14,
+    paddingRight: 10,
   },
   seasonName: {
-    fontFamily: fonts.display,
-    fontSize: 24,
+    fontSize: 17,
+    lineHeight: 22,
     fontWeight: '600',
     color: colors.ink,
-    lineHeight: 28,
   },
-  liveTag: {
-    fontSize: 10,
-    letterSpacing: 1.5,
-    fontWeight: '700',
-    color: colors.brass,
+  seasonLeader: {
+    fontSize: 15,
+    lineHeight: 21,
+    color: colors.ink,
   },
-  seasonMeta: {
-    fontSize: 12,
-    color: colors.muted,
-    marginTop: 3,
-  },
-  seasonWinner: {
+  meta: {
     fontSize: 13,
+    lineHeight: 18,
     color: colors.muted,
-    marginTop: 4,
-  },
-  seasonWinnerName: {
-    fontWeight: '600',
-    color: colors.ink,
   },
   statRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 58,
     gap: 4,
+    minHeight: 54,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
   },
-  statHead: {
+  headRow: {
     minHeight: 40,
+    backgroundColor: colors.surfaceSunk,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
+  mine: {
+    backgroundColor: colors.greenSoft,
+  },
   headText: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '600',
     color: colors.muted,
   },
-  num: {
-    width: 54,
-    textAlign: 'center',
-  },
-  numNarrow: {
-    width: 40,
-    textAlign: 'center',
+  number: {
+    width: 52,
+    textAlign: 'right',
   },
   playerName: {
     fontSize: 15,
+    lineHeight: 20,
     fontWeight: '600',
     color: colors.ink,
   },
-  playerSub: {
-    fontSize: 11,
-    color: colors.muted,
-    marginTop: 2,
-  },
-  bigNum: {
-    fontFamily: fonts.display,
-    fontSize: 22,
-    fontWeight: '600',
+  value: {
+    fontSize: 15,
     color: colors.ink,
   },
-  smallNum: {
-    fontFamily: fonts.display,
-    fontSize: 19,
-    fontWeight: '600',
+  average: {
+    fontSize: 17,
+    fontWeight: '700',
     color: colors.ink,
   },
   note: {
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 19,
     color: colors.muted,
-    lineHeight: 17,
-    marginTop: 8,
-    paddingHorizontal: 6,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: colors.overlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalContent: {
-    backgroundColor: colors.surface,
-    padding: 24,
-    borderRadius: radius.lg,
-    width: '90%',
-    maxWidth: 420,
-  },
-  modalTitle: {
-    fontFamily: fonts.display,
-    fontSize: 30,
-    fontWeight: '600',
-    color: colors.ink,
-    marginBottom: 6,
-  },
-  modalSubtitle: {
-    fontSize: 14,
-    color: colors.muted,
-    lineHeight: 20,
-    marginBottom: 16,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.sm,
-    minHeight: 48,
-    paddingHorizontal: 14,
-    fontSize: 16,
-    fontFamily: fonts.body,
-    color: colors.ink,
-    backgroundColor: colors.ground,
-    marginBottom: 12,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: 10,
+    marginTop: 10,
   },
 });

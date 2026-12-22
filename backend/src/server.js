@@ -27,7 +27,8 @@ const PORT = process.env.PORT || 3001;
 // Railway's proxy sits in front of the app; this makes req.ip the visitor's address (used for login rate limits)
 app.set('trust proxy', 1);
 
-app.use(cors());
+// Browsers may remember the cross-site permission check, so they don't repeat it before every request
+app.use(cors({ maxAge: 24 * 60 * 60 }));
 app.use(express.json());
 
 app.use('/api/golf', golfRoutes);

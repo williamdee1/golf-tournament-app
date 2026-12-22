@@ -1,11 +1,17 @@
-import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, TouchableOpacity, ScrollView, TextInput, Modal } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import Text from '../components/Text';
 import { AppNavigation } from '../navigation/types';
 import { API_ENDPOINTS } from '../config/api';
-import { showAlert, confirmAction } from '../utils/notify';
-import { Button, Icon, SectionHeader } from '../components/ui';
-import { colors, fonts, radius, stripes } from '../theme';
+import { api } from '../services/api';
+import { loadTournament, saveHome, savedHome, useAutoRefresh } from '../services/tournamentStore';
+import { showAlert } from '../utils/notify';
+import { plural } from '../utils/courses';
+import { Button, Dialog, ErrorBox, ErrorText, Field, HeaderButton, Icon, LinkButton, SectionHeader } from '../components/ui';
+import SaveStatusBanner from '../components/SaveStatusBanner';
+import ProfileDialog from '../components/ProfileDialog';
+import LinkAccountDialog from '../components/LinkAccountDialog';
+import { colors, fonts, radius } from '../theme';
 
 type Props = {
   navigation: AppNavigation;
@@ -15,442 +21,256 @@ type Props = {
   onSwitchAccount: (user: any, sessionToken: string) => void;
 };
 
-type Tournament = {
+type TournamentRow = {
   id: string;
   name: string;
+  status: string;
   coursesCount: number;
   playersCount: number;
-  createdAt: string;
-  status: string;
-  createdBy?: string;
+  leader: { names: string; value: string; isMe: boolean } | null;
+  me: { position: string; value: string } | null;
 };
+type OpenRound = { tournamentId: string; tournamentName: string; scorecardId: string; courseName: string; players: string[]; holesPlayed: number; holesTotal: number };
+type DeletedRow = { id: string; name: string; daysLeft: number };
+type HomeData = { tournaments: TournamentRow[]; openRounds: OpenRound[]; deleted: DeletedRow[] };
 
 export default function HomeScreen({ navigation, user, sessionToken, onLogout, onSwitchAccount }: Props) {
-  const [createdTournaments, setCreatedTournaments] = useState<Tournament[]>([]);
-  const [joinedTournaments, setJoinedTournaments] = useState<Tournament[]>([]);
-  const [showJoinModal, setShowJoinModal] = useState(false);
-  const [tournamentId, setTournamentId] = useState('');
-  // Starts true so the empty-account prompt doesn't flash before the first load
-  const [isLoadingTournaments, setIsLoadingTournaments] = useState(true);
-  const [isJoining, setIsJoining] = useState(false);
+  // The last list this device loaded shows straight away, and when there's no signal
+  const [data, setData] = useState<HomeData | null>(savedHome);
+  const [error, setError] = useState('');
+  const [dialog, setDialog] = useState<'join' | 'profile' | 'link' | 'deleted' | null>(null);
+  const [code, setCode] = useState('');
+  const [isBusy, setIsBusy] = useState(false);
   const [joinError, setJoinError] = useState('');
-  const [loadError, setLoadError] = useState('');
-  const [showLinkModal, setShowLinkModal] = useState(false);
-  const [linkUsername, setLinkUsername] = useState('');
-  const [linkPassword, setLinkPassword] = useState('');
-  const [isLinking, setIsLinking] = useState(false);
-  const [linkError, setLinkError] = useState('');
-  const [showProfile, setShowProfile] = useState(false);
-  const [profileName, setProfileName] = useState('');
-  const [profileIndex, setProfileIndex] = useState('');
-  const [isSavingProfile, setIsSavingProfile] = useState(false);
-  const [profileMessage, setProfileMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  // Whether this account signs in with Google/Apple (only then can an old account be linked to it)
-  const [canLinkOldAccount, setCanLinkOldAccount] = useState(false);
+  const preloaded = useRef(false);
 
-  useEffect(() => {
-    if (user && sessionToken) {
-      loadTournaments();
-    }
-  }, [user, sessionToken]);
+  const load = useCallback(async () => {
+    const result = await api(API_ENDPOINTS.myTournaments, sessionToken);
+    // The login has expired (or was signed out elsewhere), so go back to the sign-in screen
+    if (result.status === 401) return onLogout();
+    if (!result.ok) return setError(result.error);
+    const { tournaments, openRounds, deleted } = result.data;
+    setError('');
+    setData({ tournaments, openRounds, deleted });
+    saveHome({ tournaments, openRounds, deleted });
 
-  const loadTournaments = async () => {
-    setIsLoadingTournaments(true);
-    setLoadError('');
-    try {
-      const [createdResponse, joinedResponse] = await Promise.all([
-        fetch(API_ENDPOINTS.createdTournaments, { headers: { 'Authorization': `Bearer ${sessionToken}` } }),
-        fetch(API_ENDPOINTS.joinedTournaments, { headers: { 'Authorization': `Bearer ${sessionToken}` } }),
-      ]);
-      // The login has expired (or was signed out elsewhere), so go back to the sign-in screen
-      if (createdResponse.status === 401 || joinedResponse.status === 401) {
-        onLogout();
-        return;
-      }
-      const createdData = await createdResponse.json();
-      const joinedData = await joinedResponse.json();
-      if (createdData.success && joinedData.success) {
-        setCreatedTournaments(createdData.tournaments);
-        setJoinedTournaments(joinedData.tournaments);
-      } else {
-        setLoadError(createdData.error || joinedData.error || 'Could not load your tournaments.');
-      }
-    } catch (error) {
-      console.error('Error loading tournaments:', error);
-      setLoadError('Could not reach the server. Check your connection and try again.');
-    } finally {
-      setIsLoadingTournaments(false);
-    }
-  };
+    // Keep a copy of what's being played, so it opens on the course with no signal
+    if (preloaded.current) return;
+    preloaded.current = true;
+    const active = tournaments.filter((t: TournamentRow) => t.status !== 'completed').map((t: TournamentRow) => t.id);
+    const ids: string[] = [...new Set<string>([...openRounds.map((r: OpenRound) => r.tournamentId), ...active])];
+    ids.slice(0, 3).forEach(id => loadTournament(id, sessionToken));
+  }, [sessionToken]);
 
-  const closeJoinModal = () => {
-    setShowJoinModal(false);
-    setTournamentId('');
+  useEffect(() => { load(); }, [load]);
+  useAutoRefresh(load);
+
+  const openTournament = (id: string, name = '') => navigation.navigate('TournamentDetail', { tournamentId: id, tournamentName: name });
+
+  const openDialog = (next: typeof dialog) => {
+    setCode('');
     setJoinError('');
+    setDialog(next);
   };
 
-  const joinTournament = async () => {
+  const join = async () => {
     // Codes are upper case; accept them typed any way, with stray spaces
-    const code = tournamentId.replace(/\s+/g, '').toUpperCase();
-    if (!code) return;
-    setIsJoining(true);
+    const typed = code.replace(/\s+/g, '').toUpperCase();
+    if (!typed || isBusy) return;
+    setIsBusy(true);
     setJoinError('');
-    try {
-      const response = await fetch(API_ENDPOINTS.joinTournament(code), {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
-      });
-      const data = await response.json();
-      if (data.success) {
-        closeJoinModal();
-        openTournament({ id: data.tournament.id, name: data.tournament.name } as Tournament);
-      } else if (response.status === 409) {
-        // Already in it: just open it
-        closeJoinModal();
-        openTournament({ id: code, name: '' } as Tournament);
-      } else if (response.status === 404) {
-        setJoinError(`No tournament has the code ${code}. Check it and try again.`);
-      } else {
-        setJoinError(data.error || 'Could not join the tournament. Please try again.');
-      }
-    } catch (error) {
-      console.error('Join tournament error:', error);
-      setJoinError('No connection. Please try again.');
-    } finally {
-      setIsJoining(false);
+    const result = await api(API_ENDPOINTS.joinTournament(typed), sessionToken, 'POST');
+    setIsBusy(false);
+    // 409: already in it, so just open it
+    if (result.ok || result.status === 409) {
+      setDialog(null);
+      openTournament(typed, result.data.tournament?.name);
+    } else {
+      setJoinError(result.status === 404 ? `No tournament has the code ${typed}. Check it and try again.` : result.error);
     }
   };
 
-  const openProfile = async () => {
-    setProfileName(user?.username || '');
-    setProfileIndex(user?.handicapIndex === null || user?.handicapIndex === undefined ? '' : String(user.handicapIndex));
-    setProfileMessage(null);
-    setShowProfile(true);
-    try {
-      const response = await fetch(API_ENDPOINTS.me, { headers: { 'Authorization': `Bearer ${sessionToken}` } });
-      const data = await response.json();
-      if (data.success) {
-        // The server's copy is the latest (e.g. changed on another device)
-        setProfileName(data.user.username || '');
-        setProfileIndex(data.user.handicapIndex === null || data.user.handicapIndex === undefined ? '' : String(data.user.handicapIndex));
-        setCanLinkOldAccount((data.user.linkedProviders || []).length > 0);
-      }
-    } catch (error) {
-      console.error('Error loading profile:', error);
-    }
+  const restore = async (row: DeletedRow) => {
+    setIsBusy(true);
+    const result = await api(API_ENDPOINTS.restoreTournament(row.id), sessionToken, 'POST');
+    setIsBusy(false);
+    if (!result.ok) return showAlert('Could not restore the tournament', result.error);
+    setDialog(null);
+    load();
   };
 
-  // Display name and handicap index. The index is the starting course handicap for new rounds.
-  const saveProfile = async () => {
-    const index = profileIndex.trim().replace(',', '.');
-    setIsSavingProfile(true);
-    setProfileMessage(null);
-    try {
-      const response = await fetch(API_ENDPOINTS.me, {
-        method: 'PUT',
-        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: profileName, handicapIndex: index === '' ? null : index }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        setProfileMessage({ ok: true, text: 'Saved' });
-        onSwitchAccount(data.user, sessionToken);
-      } else {
-        setProfileMessage({ ok: false, text: data.error || 'Could not save. Please try again.' });
-      }
-    } catch (error) {
-      setProfileMessage({ ok: false, text: 'No connection. Please try again.' });
-    } finally {
-      setIsSavingProfile(false);
-    }
+  const tournaments = data?.tournaments || [];
+  const active = tournaments.filter(t => t.status !== 'completed');
+  const finished = tournaments.filter(t => t.status === 'completed');
+  // The latest two; any others are under "In play" in their tournament
+  const rounds = (data?.openRounds || []).slice(0, 2);
+  const deleted = data?.deleted || [];
+
+  const leaderText = ({ leader, status }: TournamentRow) => {
+    if (!leader) return status === 'completed' ? 'No finished rounds' : 'No finished rounds yet';
+    const joint = / & |, /.test(leader.names);
+    if (status === 'completed') return `Won by ${leader.isMe && !joint ? 'you' : leader.names}, ${leader.value}`;
+    return leader.isMe && !joint ? `You lead with ${leader.value}` : `${leader.names} ${joint ? 'lead' : 'leads'} with ${leader.value}`;
   };
 
-  const closeLinkModal = () => {
-    setShowLinkModal(false);
-    setLinkUsername('');
-    setLinkPassword('');
-    setLinkError('');
-  };
-
-  // Moves this Google/Apple sign-in onto an old username/password account and switches to it
-  const linkExistingAccount = async () => {
-    setIsLinking(true);
-    setLinkError('');
-    try {
-      const response = await fetch(API_ENDPOINTS.linkExistingAccount, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: linkUsername.trim(), password: linkPassword }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        closeLinkModal();
-        onSwitchAccount(data.user, data.sessionToken);
-      } else {
-        setLinkError(data.error || 'Failed to link account');
-      }
-    } catch (error) {
-      setLinkError('Failed to connect to server. Please try again.');
-    } finally {
-      setIsLinking(false);
-    }
-  };
-
-  const openTournament = (tournament: Tournament) => {
-    navigation.navigate('TournamentDetail', {
-      tournamentId: tournament.id,
-      tournamentName: tournament.name,
-      isExisting: true,
-    });
-  };
-
-  const deleteTournament = (tournament: Tournament) => {
-    confirmAction(`Delete "${tournament.name}" and all its scores? This can't be undone.`, async () => {
-      try {
-        const response = await fetch(API_ENDPOINTS.deleteTournament(tournament.id), {
-          method: 'DELETE',
-          headers: { 'Authorization': `Bearer ${sessionToken}` },
-        });
-        const data = await response.json();
-        if (data.success) {
-          loadTournaments();
-        } else {
-          showAlert('Could not delete the tournament', data.error || 'Please try again.');
-        }
-      } catch (error) {
-        showAlert('Could not delete the tournament', 'Failed to connect to server. Please try again.');
-      }
-    }, 'Delete');
-  };
-
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-  const renderTournaments = (list: Tournament[], canDelete: boolean) => (
+  const renderList = (list: TournamentRow[]) => (
     <View style={styles.card}>
       {list.map((tournament, index) => (
-        <View key={tournament.id} style={[styles.tournamentRow, index < list.length - 1 && styles.rowDivider]}>
-          <TouchableOpacity style={styles.tournamentMain} onPress={() => openTournament(tournament)} activeOpacity={0.7}>
-            <View style={styles.tournamentTitleRow}>
-              <Text style={styles.tournamentName} numberOfLines={1}>{tournament.name}</Text>
-              {tournament.status === 'completed' && <Text style={styles.statusDone}>COMPLETED</Text>}
+        <TouchableOpacity
+          key={tournament.id}
+          style={[styles.row, index === list.length - 1 && { borderBottomWidth: 0 }]}
+          onPress={() => openTournament(tournament.id, tournament.name)}
+          accessibilityRole="button"
+          activeOpacity={0.7}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={styles.name} numberOfLines={2}>{tournament.name}</Text>
+            <Text style={styles.meta} numberOfLines={2}>{leaderText(tournament)}</Text>
+            <Text style={styles.meta}>{plural(tournament.coursesCount, 'course')}, {plural(tournament.playersCount, 'player')}</Text>
+          </View>
+          {tournament.me && (
+            <View style={styles.position} accessibilityLabel={`Your position ${tournament.me.position}`}>
+              <Text style={styles.positionText}>{tournament.me.position}</Text>
+              <Text style={styles.positionLabel}>You</Text>
             </View>
-            <Text style={styles.tournamentMeta}>
-              {plural(tournament.coursesCount, 'course')} · {plural(tournament.playersCount, 'player')} · Code {tournament.id}
-            </Text>
-          </TouchableOpacity>
-          {canDelete ? (
-            <TouchableOpacity
-              style={styles.iconButton}
-              onPress={() => deleteTournament(tournament)}
-              accessibilityLabel={`Delete ${tournament.name}`}
-            >
-              <Icon name="trash-2" size={17} color={colors.muted} />
-            </TouchableOpacity>
-          ) : (
-            <Icon name="chevron-right" size={20} color={colors.muted} style={{ marginRight: 4 }} />
           )}
-        </View>
+          <Icon name="chevron-right" size={20} color={colors.muted} />
+        </TouchableOpacity>
       ))}
     </View>
   );
 
-  const initial = (user?.username || '?').charAt(0).toUpperCase();
-
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
-      <View style={[styles.header, stripes]}>
-        <View style={styles.headerTop}>
-          <View>
-            <Text style={styles.wordmark}>Caddie</Text>
-            <Text style={styles.welcome}>Welcome back, {user?.username}</Text>
-          </View>
-          <TouchableOpacity style={styles.avatarButton} onPress={openProfile} accessibilityLabel="Your profile" activeOpacity={0.8}>
-            <Text style={styles.avatarText}>{initial}</Text>
-          </TouchableOpacity>
+    <View style={styles.container}>
+      <SaveStatusBanner />
+      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+        <View style={styles.header}>
+          <Text style={styles.wordmark} accessibilityRole="header">Caddie</Text>
+          <HeaderButton icon="user" label={user?.username || 'Profile'} accessibilityLabel="Your profile" onPress={() => openDialog('profile')} />
         </View>
-        <View style={styles.headerActions}>
-          <TouchableOpacity style={styles.headerPrimary} onPress={() => navigation.navigate('CreateTournament')} activeOpacity={0.85}>
-            <Icon name="plus" size={17} color={colors.green} />
-            <Text style={styles.headerPrimaryText}>New tournament</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.headerSecondary} onPress={() => setShowJoinModal(true)} activeOpacity={0.85}>
-            <Text style={styles.headerSecondaryText}>Join with a code</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
 
-      <View style={styles.body}>
-        {!!loadError && (
-          <View style={styles.loadErrorBox}>
-            <Text style={styles.loadErrorText}>{loadError}</Text>
-            <Button label="Try again" onPress={loadTournaments} style={{ alignSelf: 'flex-start' }} />
+        <View style={styles.body}>
+          {!!error && (data
+            ? <Text style={styles.offline}>{error} This is the list from the last time it loaded.</Text>
+            : <ErrorBox message={error} onRetry={load} />)}
+          {!data && !error && <Text style={styles.loading}>Loading...</Text>}
+
+          {rounds.map(round => (
+            <View key={round.scorecardId} style={styles.resume}>
+              <Text style={styles.resumeLabel}>Your round in play</Text>
+              <Text style={styles.resumeCourse}>{round.courseName}</Text>
+              <Text style={styles.meta}>{round.tournamentName}, with {round.players.length > 1 ? round.players.filter(name => name !== user?.username).join(', ') : 'just you'}</Text>
+              <View style={styles.resumeFoot}>
+                <Text style={styles.resumeProgress}>
+                  {round.holesPlayed === 0 ? 'Not started' : `${round.holesPlayed} of ${round.holesTotal} holes scored`}
+                </Text>
+                <Button
+                  label={round.holesPlayed === 0 ? 'Start' : 'Resume'}
+                  onPress={() => navigation.navigate('GroupScorecard', { tournamentId: round.tournamentId, scorecardId: round.scorecardId })}
+                  style={{ minHeight: 44, minWidth: 116 }}
+                />
+              </View>
+            </View>
+          ))}
+
+          {active.length > 0 && (
+            <View style={styles.section}>
+              <SectionHeader title="Tournaments" />
+              {renderList(active)}
+            </View>
+          )}
+
+          {!!data && tournaments.length === 0 && (
+            <View style={[styles.card, styles.empty]}>
+              <Text style={styles.emptyTitle}>No tournaments yet</Text>
+              <Text style={styles.emptyText}>Set one up for your group, or join one with the link or code you've been sent.</Text>
+              {/* An empty account may be a new Google/Apple login made instead of linking an old one */}
+              <LinkButton label="Played before with a username and password?" onPress={() => openDialog('link')} style={{ marginTop: 6 }} />
+            </View>
+          )}
+
+          <View style={styles.actions}>
+            <Button label="New tournament" onPress={() => navigation.navigate('CreateTournament')} style={{ flex: 1 }} />
+            <Button variant="secondary" label="Join with a code" onPress={() => openDialog('join')} style={{ flex: 1 }} />
           </View>
-        )}
 
-        {/* Shown on an empty account, e.g. a new Google/Apple login made instead of linking an old account */}
-        {!isLoadingTournaments && !loadError && createdTournaments.length === 0 && joinedTournaments.length === 0 && (
-          <TouchableOpacity style={styles.linkPrompt} onPress={() => setShowLinkModal(true)} activeOpacity={0.8}>
-            <Text style={styles.linkPromptTitle}>Played before with a username and password?</Text>
-            <Text style={styles.linkPromptAction}>Link your old account ›</Text>
-          </TouchableOpacity>
-        )}
+          {finished.length > 0 && (
+            <View style={styles.section}>
+              <SectionHeader title="Finished" />
+              {renderList(finished)}
+            </View>
+          )}
 
-        <View style={styles.section}>
-          <SectionHeader title="MY TOURNAMENTS" />
-          {isLoadingTournaments ? (
-            <View style={[styles.card, styles.emptyState]}>
-              <Text style={styles.emptySubtext}>Loading...</Text>
-            </View>
-          ) : loadError ? null : createdTournaments.length === 0 ? (
-            <View style={[styles.card, styles.emptyState]}>
-              <Text style={styles.emptyText}>No tournaments yet</Text>
-              <Text style={styles.emptySubtext}>Start one for your group, or join with a code</Text>
-            </View>
-          ) : (
-            renderTournaments(createdTournaments, true)
+          {deleted.length > 0 && (
+            <LinkButton label={`Recently deleted (${deleted.length})`} onPress={() => openDialog('deleted')} style={{ alignSelf: 'center', marginTop: 18 }} />
           )}
         </View>
+      </ScrollView>
 
-        {joinedTournaments.length > 0 && (
-          <View style={styles.section}>
-            <SectionHeader title="JOINED" />
-            {renderTournaments(joinedTournaments, false)}
-          </View>
+      <Dialog
+        visible={dialog === 'join'}
+        onClose={() => setDialog(null)}
+        title="Join a tournament"
+        subtitle="Enter the 6-character code from the organiser."
+        actions={(
+          <>
+            <Button variant="secondary" label="Cancel" onPress={() => setDialog(null)} style={{ flex: 1 }} />
+            <Button label={isBusy ? 'Joining...' : 'Join'} onPress={join} disabled={!code.trim() || isBusy} style={{ flex: 1 }} />
+          </>
         )}
-      </View>
+      >
+        <Field
+          style={styles.codeField}
+          value={code}
+          onChangeText={text => { setCode(text.toUpperCase()); setJoinError(''); }}
+          onSubmitEditing={join}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          autoFocus
+          maxLength={8}
+          accessibilityLabel="Tournament code"
+        />
+        <ErrorText>{joinError}</ErrorText>
+      </Dialog>
 
-      {/* Join Modal */}
-      <Modal visible={showJoinModal} animationType="slide" transparent onRequestClose={closeJoinModal}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Join a tournament</Text>
-            <Text style={styles.modalSubtitle}>Enter the 6-character code the organiser shared</Text>
-            <TextInput
-              style={styles.codeInput}
-              placeholder="ABC123"
-              placeholderTextColor={colors.placeholder}
-              value={tournamentId}
-              onChangeText={text => { setTournamentId(text.toUpperCase()); setJoinError(''); }}
-              onSubmitEditing={joinTournament}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              maxLength={8}
-            />
-            {!!joinError && <Text style={styles.errorText}>{joinError}</Text>}
-            <View style={styles.modalActions}>
-              <Button variant="secondary" label="Cancel" onPress={closeJoinModal} style={{ flex: 1 }} />
-              <Button
-                label={isJoining ? 'Joining...' : 'Join'}
-                onPress={joinTournament}
-                disabled={!tournamentId.trim() || isJoining}
-                style={{ flex: 1 }}
-              />
+      <Dialog
+        visible={dialog === 'deleted'}
+        onClose={() => setDialog(null)}
+        title="Recently deleted"
+        subtitle="Restoring brings back the players, courses and scores."
+        actions={<Button variant="secondary" label="Close" onPress={() => setDialog(null)} style={{ flex: 1 }} />}
+      >
+        {deleted.map(row => (
+          <View key={row.id} style={styles.deletedRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.name}>{row.name}</Text>
+              <Text style={styles.meta}>Gone for good in {plural(row.daysLeft, 'day')}</Text>
             </View>
+            <LinkButton label="Restore" onPress={() => restore(row)} disabled={isBusy} />
           </View>
-        </View>
-      </Modal>
+        ))}
+      </Dialog>
 
-      {/* Profile Modal */}
-      <Modal visible={showProfile} animationType="slide" transparent onRequestClose={() => setShowProfile(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.profileAvatar}>
-              <Text style={styles.profileAvatarText}>{(profileName || initial).charAt(0).toUpperCase()}</Text>
-            </View>
-            <Text style={[styles.modalTitle, { textAlign: 'center' }]}>Your profile</Text>
-
-            <Text style={styles.fieldLabel}>DISPLAY NAME</Text>
-            <TextInput
-              style={styles.input}
-              value={profileName}
-              onChangeText={text => { setProfileName(text); setProfileMessage(null); }}
-              placeholder="Your name"
-              placeholderTextColor={colors.placeholder}
-              maxLength={24}
-              autoCorrect={false}
-            />
-            <Text style={styles.fieldLabel}>HANDICAP INDEX</Text>
-            <TextInput
-              style={styles.input}
-              value={profileIndex}
-              onChangeText={text => { setProfileIndex(text); setProfileMessage(null); }}
-              placeholder="e.g. 14.2"
-              placeholderTextColor={colors.placeholder}
-              keyboardType="decimal-pad"
-              maxLength={5}
-            />
-            <Text style={styles.fieldHint}>
-              Used as your course handicap whenever you start a round on a course you don't have one for yet. You can still change it on the scorecard.
-            </Text>
-            {!!profileMessage && (
-              <Text style={profileMessage.ok ? styles.okText : styles.errorText}>{profileMessage.text}</Text>
-            )}
-            <Button
-              label={isSavingProfile ? 'Saving...' : 'Save'}
-              onPress={saveProfile}
-              disabled={isSavingProfile || !profileName.trim()}
-              style={{ marginTop: 6 }}
-            />
-
-            {canLinkOldAccount && (
-              <TouchableOpacity
-                style={styles.profileLink}
-                onPress={() => { setShowProfile(false); setShowLinkModal(true); }}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.profileLinkText}>Played before with a username and password? Link your old account ›</Text>
-              </TouchableOpacity>
-            )}
-
-            <View style={styles.profileFooter}>
-              <Button variant="secondary" label="Close" onPress={() => setShowProfile(false)} style={{ flex: 1 }} />
-              <Button variant="danger" label="Sign out" onPress={() => { setShowProfile(false); onLogout(); }} style={{ flex: 1 }} />
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Link Old Account Modal */}
-      <Modal visible={showLinkModal} animationType="slide" transparent onRequestClose={closeLinkModal}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Link your old account</Text>
-            <Text style={styles.modalSubtitle}>
-              Enter the username and password you used before. From now on this sign-in opens that account. Any
-              tournaments and scores on this new account ({user?.username}) move over to it, and this account is removed.
-            </Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Username"
-              placeholderTextColor={colors.placeholder}
-              value={linkUsername}
-              onChangeText={setLinkUsername}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <TextInput
-              style={styles.input}
-              placeholder="Password"
-              placeholderTextColor={colors.placeholder}
-              value={linkPassword}
-              onChangeText={setLinkPassword}
-              secureTextEntry
-              onSubmitEditing={linkExistingAccount}
-            />
-            {!!linkError && <Text style={styles.errorText}>{linkError}</Text>}
-            <View style={styles.modalActions}>
-              <Button variant="secondary" label="Cancel" onPress={closeLinkModal} style={{ flex: 1 }} />
-              <Button
-                label={isLinking ? 'Linking...' : 'Link'}
-                onPress={linkExistingAccount}
-                disabled={!linkUsername.trim() || !linkPassword || isLinking}
-                style={{ flex: 1 }}
-              />
-            </View>
-          </View>
-        </View>
-      </Modal>
-    </ScrollView>
+      {dialog === 'profile' && (
+        <ProfileDialog
+          user={user}
+          sessionToken={sessionToken}
+          onSaved={saved => { setDialog(null); onSwitchAccount(saved, sessionToken); }}
+          onStats={() => { setDialog(null); navigation.navigate('PlayerStats', { playerId: user.id }); }}
+          onLinkAccount={() => openDialog('link')}
+          onLogout={onLogout}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'link' && (
+        <LinkAccountDialog
+          user={user}
+          sessionToken={sessionToken}
+          onLinked={(linked, token) => { setDialog(null); setData(null); preloaded.current = false; onSwitchAccount(linked, token); }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </View>
   );
 }
 
@@ -460,297 +280,146 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ground,
   },
   header: {
-    backgroundColor: colors.green,
-    paddingHorizontal: 20,
-    paddingTop: 22,
-    paddingBottom: 24,
-  },
-  headerTop: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 16,
+    backgroundColor: colors.green,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
   },
   wordmark: {
-    fontFamily: fonts.display,
-    color: colors.cream,
-    fontSize: 40,
-    fontWeight: '600',
-    lineHeight: 44,
-  },
-  welcome: {
-    color: colors.creamMuted,
-    fontSize: 14,
-    marginTop: 2,
-  },
-  avatarButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: 1,
-    borderColor: colors.brassLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: {
-    fontFamily: fonts.display,
-    color: colors.cream,
-    fontSize: 24,
-    fontWeight: '600',
-  },
-  headerActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 22,
-  },
-  headerPrimary: {
-    flex: 1,
-    minHeight: 48,
-    borderRadius: radius.pill,
-    backgroundColor: colors.cream,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  headerPrimaryText: {
-    color: colors.green,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  headerSecondary: {
-    flex: 1,
-    minHeight: 48,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.creamBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerSecondaryText: {
-    color: colors.cream,
-    fontSize: 15,
-    fontWeight: '600',
+    fontFamily: fonts.title,
+    color: colors.onGreen,
+    fontSize: 30,
+    lineHeight: 40,
   },
   body: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
+  },
+  loading: {
+    marginTop: 24,
+    fontSize: 15,
+    color: colors.muted,
+  },
+  offline: {
+    marginTop: 14,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.danger,
   },
   section: {
-    marginTop: 26,
+    marginTop: 20,
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    paddingLeft: 18,
-    paddingRight: 8,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
   },
-  rowDivider: {
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 12,
+    paddingLeft: 14,
+    paddingRight: 10,
     borderBottomWidth: 1,
     borderBottomColor: colors.hairline,
   },
-  tournamentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 76,
-  },
-  tournamentMain: {
-    flex: 1,
-    paddingVertical: 12,
-  },
-  tournamentTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  tournamentName: {
-    flexShrink: 1,
-    fontFamily: fonts.display,
-    fontSize: 24,
+  name: {
+    fontSize: 17,
+    lineHeight: 22,
     fontWeight: '600',
     color: colors.ink,
-    lineHeight: 28,
   },
-  statusDone: {
-    fontSize: 10,
-    letterSpacing: 1.5,
+  meta: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.muted,
+  },
+  position: {
+    alignItems: 'flex-end',
+    minWidth: 36,
+  },
+  positionText: {
+    fontSize: 22,
+    lineHeight: 26,
     fontWeight: '700',
-    color: colors.brass,
+    color: colors.green,
   },
-  tournamentMeta: {
+  positionLabel: {
     fontSize: 13,
     color: colors.muted,
-    marginTop: 3,
   },
-  iconButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
+  resume: {
+    marginTop: 14,
+    padding: 14,
+    backgroundColor: colors.surface,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: colors.brass,
   },
-  emptyState: {
+  resumeLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.brass,
+  },
+  resumeCourse: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '700',
+    color: colors.ink,
+    marginTop: 4,
+  },
+  resumeFoot: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 28,
-    paddingRight: 18,
-    gap: 4,
+    justifyContent: 'space-between',
+    gap: 12,
+    marginTop: 12,
+  },
+  resumeProgress: {
+    flex: 1,
+    fontSize: 15,
+    color: colors.ink,
+  },
+  empty: {
+    marginTop: 16,
+    padding: 18,
+    alignItems: 'flex-start',
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.ink,
   },
   emptyText: {
-    fontFamily: fonts.display,
+    fontSize: 15,
+    lineHeight: 22,
+    color: colors.muted,
+    marginTop: 4,
+  },
+  actions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+  },
+  codeField: {
+    marginTop: 16,
+    minHeight: 56,
     fontSize: 24,
     fontWeight: '600',
-    color: colors.ink,
-  },
-  emptySubtext: {
-    fontSize: 13,
-    color: colors.muted,
+    letterSpacing: 4,
     textAlign: 'center',
   },
-  loadErrorBox: {
-    marginTop: 18,
-    padding: 16,
-    borderRadius: radius.md,
-    backgroundColor: colors.dangerSoft,
-    gap: 12,
-  },
-  loadErrorText: {
-    color: colors.danger,
-    fontSize: 14,
-  },
-  linkPrompt: {
-    marginTop: 18,
-    padding: 18,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.brassLight,
-  },
-  linkPromptTitle: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: colors.ink,
-  },
-  linkPromptAction: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.brass,
-    marginTop: 6,
-  },
-
-  // Modals
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: colors.overlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalContent: {
-    backgroundColor: colors.surface,
-    padding: 24,
-    borderRadius: radius.lg,
-    width: '90%',
-    maxWidth: 420,
-  },
-  modalTitle: {
-    fontFamily: fonts.display,
-    fontSize: 30,
-    fontWeight: '600',
-    color: colors.ink,
-    marginBottom: 6,
-  },
-  modalSubtitle: {
-    fontSize: 14,
-    color: colors.muted,
-    lineHeight: 20,
-    marginBottom: 16,
-  },
-  modalActions: {
+  deletedRow: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 6,
-  },
-  codeInput: {
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.sm,
-    minHeight: 56,
-    fontFamily: fonts.display,
-    fontSize: 30,
-    fontWeight: '600',
-    letterSpacing: 6,
-    textAlign: 'center',
-    color: colors.ink,
-    backgroundColor: colors.ground,
-    marginBottom: 12,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.sm,
-    minHeight: 48,
-    paddingHorizontal: 14,
-    fontSize: 16,
-    fontFamily: fonts.body,
-    color: colors.ink,
-    backgroundColor: colors.ground,
-    marginBottom: 12,
-  },
-  fieldLabel: {
-    fontSize: 11,
-    letterSpacing: 2,
-    fontWeight: '600',
-    color: colors.muted,
-    marginBottom: 6,
-    marginTop: 6,
-  },
-  fieldHint: {
-    fontSize: 12,
-    color: colors.muted,
-    lineHeight: 17,
-    marginTop: -4,
-    marginBottom: 10,
-  },
-  errorText: {
-    color: colors.danger,
-    fontSize: 13,
-    marginBottom: 10,
-  },
-  okText: {
-    color: colors.green,
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 10,
-  },
-  profileAvatar: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: colors.green,
     alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    marginBottom: 10,
-  },
-  profileAvatarText: {
-    fontFamily: fonts.display,
-    color: colors.cream,
-    fontSize: 32,
-    fontWeight: '600',
-  },
-  profileLink: {
-    marginTop: 16,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  profileLinkText: {
-    fontSize: 14,
-    color: colors.brass,
-    fontWeight: '500',
-    textAlign: 'center',
-  },
-  profileFooter: {
-    flexDirection: 'row',
     gap: 10,
-    marginTop: 16,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: colors.hairline,
+    minHeight: 60,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.hairline,
   },
 });

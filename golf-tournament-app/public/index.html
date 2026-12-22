@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="%LANG_ISO_CODE%">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover" />
+    <title>%WEB_TITLE%</title>
+    <meta name="description" content="Golf tournaments with your friends: live leaderboards, group scorecards and side games." />
+    <meta name="theme-color" content="#0F3B2C" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="%WEB_TITLE%" />
+    <link rel="preload" href="/fonts/franklin-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <style id="expo-reset">
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        overflow: hidden;
+        background-color: #F1F3EE;
+      }
+      /* The keyboard's current place, in the app's colour. Scrolling areas can take focus too, but don't need marking. */
+      :focus-visible {
+        outline: 2px solid #0F3B2C;
+        outline-offset: 0;
+      }
+      :focus:not(:focus-visible),
+      div:not([tabindex]):focus-visible {
+        outline: none;
+      }
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+    </style>
+    <style id="caddie-fonts">
+      /* Kept with the app rather than loaded from Google, so they work with no signal */
+      @font-face {
+        font-family: 'Libre Franklin';
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(/fonts/franklin-latin.woff2) format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Libre Franklin';
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(/fonts/franklin-latin-ext.woff2) format('woff2');
+        unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113;
+      }
+      @font-face {
+        font-family: 'Libre Caslon Text';
+        font-weight: 400;
+        font-display: swap;
+        src: url(/fonts/caslon-latin.woff2) format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Libre Caslon Text';
+        font-weight: 400;
+        font-display: swap;
+        src: url(/fonts/caslon-latin-ext.woff2) format('woff2');
+        unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113;
+      }
+      /* Figures all the same width, so columns of scores line up. Specific enough to beat
+         react-native-web's own text class, whose `font` shorthand resets it. */
+      div[class],
+      span[class],
+      input[class] {
+        font-variant-numeric: lining-nums tabular-nums;
+      }
+    </style>
+  </head>
+  <body>
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="root"></div>
+  </body>
+</html>

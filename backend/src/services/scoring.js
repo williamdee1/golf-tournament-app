@@ -73,20 +73,42 @@ const tournamentValue = (rounds, format) => {
   return { value: values.length > 0 ? values.reduce((sum, v) => sum + v, 0) : null, counted: values.length };
 };
 
+// Averages closer than this are the same result (they only differ by rounding in the arithmetic)
+const SAME_VALUE = 1e-9;
+
 // Best first; players without a finished round go last. When every round counts, more finished
 // rounds rank first (a missed round can't help a stroke total).
 const compareStandings = (format) => (a, b) => {
   if (a.value === null || b.value === null) return (a.value === null) - (b.value === null);
   if (!format.bestOf && a.roundsCounted !== b.roundsCounted) return b.roundsCounted - a.roundsCounted;
   const diff = higherIsBetter(format.scoring) ? b.value - a.value : a.value - b.value;
-  return diff || b.roundsCounted - a.roundsCounted || b.totalPoints - a.totalPoints;
+  return (Math.abs(diff) > SAME_VALUE ? diff : 0) || b.roundsCounted - a.roundsCounted || b.totalPoints - a.totalPoints;
 };
+
+// Adds each player's position (null until they've finished a round). The same result from the same
+// number of rounds shares a position, and the next player's position allows for it: 1, T2, T2, 4.
+const addPositions = (standings) => {
+  standings.forEach((standing, index) => {
+    const above = standings[index - 1];
+    const level = !!above && above.value !== null && standing.value !== null
+      && Math.abs(above.value - standing.value) <= SAME_VALUE && above.roundsCounted === standing.roundsCounted;
+    standing.position = standing.value === null ? null : level ? above.position : index + 1;
+    standing.tied = level;
+    if (level) above.tied = true;
+  });
+  return standings;
+};
+
+const positionText = (standing) => (standing.position === null ? '–' : `${standing.tied ? 'T' : ''}${standing.position}`);
+
+// Everyone in first place: more than one if they're level
+const leadersOf = (standings) => standings.filter(standing => standing.position === 1);
 
 // Each player's rounds (null where they haven't scored on a course) and tournament totals, best first
 const playerStandings = (tournament) => {
   const format = formatOf(tournament);
   const courses = tournament.courses || [];
-  return (tournament.players || []).map(player => {
+  return addPositions((tournament.players || []).map(player => {
     const rounds = courses.map(course => {
       const scores = tournament.scores?.[player.id]?.[course.id];
       const handicap = tournament.handicaps?.[player.id]?.[course.id];
@@ -106,7 +128,7 @@ const playerStandings = (tournament) => {
       eagles: sum('eagles'),
       toPar: played.length > 0 ? sum('toPar') : null
     };
-  }).sort(compareStandings(format));
+  }).sort(compareStandings(format)));
 };
 
 const formatToPar = (toPar) => (toPar === null ? '-' : toPar === 0 ? 'E' : toPar > 0 ? `+${toPar}` : `${toPar}`);
@@ -145,6 +167,8 @@ module.exports = {
   roundValue,
   tournamentValue,
   playerStandings,
+  positionText,
+  leadersOf,
   formatToPar,
   formatValue,
   describeFormat,

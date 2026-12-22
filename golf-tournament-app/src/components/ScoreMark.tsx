@@ -2,7 +2,7 @@ import React from 'react';
 import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import Text from './Text';
 import { scoreLook } from '../utils/scoring';
-import { colors, fonts } from '../theme';
+import { colors, radius } from '../theme';
 
 type Props = {
   score: number;
@@ -18,11 +18,11 @@ export default function ScoreMark({ score, par, size = 44, suffix = '', style }:
   return (
     <View style={[
       styles.box,
-      { width: size, height: size, borderRadius: Math.round(size / 5) },
+      { width: size, height: size },
       look.fill ? { backgroundColor: look.fill } : styles.plain,
       style,
     ]}>
-      <Text style={[styles.text, { color: look.text, fontSize: Math.round(size * 0.55), lineHeight: Math.round(size * 0.7) }]}>
+      <Text style={[styles.text, { color: look.text, fontSize: Math.round(size * 0.46), lineHeight: Math.round(size * 0.6) }]}>
         {score}{suffix}
       </Text>
     </View>
@@ -33,6 +33,7 @@ const styles = StyleSheet.create({
   box: {
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: radius.sm,
   },
   plain: {
     backgroundColor: colors.surface,
@@ -40,7 +41,6 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
   },
   text: {
-    fontFamily: fonts.display,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 });

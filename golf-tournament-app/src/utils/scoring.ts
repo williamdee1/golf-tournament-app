@@ -102,6 +102,8 @@ export const tournamentValue = (rounds: (RoundStats | null)[], format: Tournamen
 
 export type PlayerStanding = {
   player: any;
+  position: number | null; // shared by players who are level; null until a round is finished
+  tied: boolean;
   rounds: (RoundStats | null)[]; // one per course, null where the player hasn't scored
   value: number | null; // the tournament result under the format (null until a round is finished)
   roundsCounted: number;
@@ -111,19 +113,42 @@ export type PlayerStanding = {
   toPar: number | null;
 };
 
+// Averages closer than this are the same result (they only differ by rounding in the arithmetic)
+const SAME_VALUE = 1e-9;
+
 // Best first; players without a finished round go last. When every round counts, more finished
 // rounds rank first (a missed round can't help a stroke total).
 const compareStandings = (format: TournamentFormat) => (a: PlayerStanding, b: PlayerStanding) => {
   if (a.value === null || b.value === null) return Number(a.value === null) - Number(b.value === null);
   if (!format.bestOf && a.roundsCounted !== b.roundsCounted) return b.roundsCounted - a.roundsCounted;
   const diff = higherIsBetter(format.scoring) ? b.value - a.value : a.value - b.value;
-  return diff || b.roundsCounted - a.roundsCounted || b.totalPoints - a.totalPoints;
+  return (Math.abs(diff) > SAME_VALUE ? diff : 0) || b.roundsCounted - a.roundsCounted || b.totalPoints - a.totalPoints;
 };
+
+// Adds each player's position (null until they've finished a round). The same result from the same
+// number of rounds shares a position, and the next player's position allows for it: 1, T2, T2, 4.
+const addPositions = (standings: PlayerStanding[]): PlayerStanding[] => {
+  standings.forEach((standing, index) => {
+    const above = standings[index - 1];
+    const level = !!above && above.value !== null && standing.value !== null
+      && Math.abs(above.value - standing.value) <= SAME_VALUE && above.roundsCounted === standing.roundsCounted;
+    standing.position = standing.value === null ? null : level ? above.position : index + 1;
+    standing.tied = level;
+    if (level) above.tied = true;
+  });
+  return standings;
+};
+
+export const positionText = (standing: { position: number | null; tied: boolean }): string =>
+  standing.position === null ? '–' : `${standing.tied ? 'T' : ''}${standing.position}`;
+
+// Everyone in first place: more than one if they're level
+export const leadersOf = (standings: PlayerStanding[]) => standings.filter(standing => standing.position === 1);
 
 // Every player's rounds and tournament result under the tournament's format, best first
 export const playerStandings = (tournament: any, courses: any[]): PlayerStanding[] => {
   const format = formatOf(tournament);
-  return (tournament?.players || []).map((player: any) => {
+  return addPositions((tournament?.players || []).map((player: any): PlayerStanding => {
     const rounds = courses.map(course => {
       const stats = roundStats(course.holes || [], tournament.scores?.[player.id]?.[course.id], tournament.handicaps?.[player.id]?.[course.id]);
       return stats.holesPlayed > 0 ? stats : null;
@@ -133,6 +158,8 @@ export const playerStandings = (tournament: any, courses: any[]): PlayerStanding
     const { value, counted } = tournamentValue(rounds, format);
     return {
       player,
+      position: null,
+      tied: false,
       rounds,
       value,
       roundsCounted: counted,
@@ -141,7 +168,7 @@ export const playerStandings = (tournament: any, courses: any[]): PlayerStanding
       eagles: sum('eagles'),
       toPar: played.length > 0 ? sum('toPar') : null,
     };
-  }).sort(compareStandings(format));
+  }).sort(compareStandings(format)));
 };
 
 export const formatToPar = (toPar: number | null): string =>

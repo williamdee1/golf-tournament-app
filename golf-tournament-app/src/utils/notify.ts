@@ -1,22 +1,18 @@
-import { Alert, Platform } from 'react-native';
+// Messages and "are you sure?" questions, shown by src/components/DialogHost.tsx
 
-// react-native-web's Alert does nothing, so on the web these use the browser's own dialogs
-
-export const showAlert = (title: string, message?: string) => {
-  if (Platform.OS === 'web') {
-    window.alert(message ? `${title}\n\n${message}` : title);
-  } else {
-    Alert.alert(title, message);
-  }
+export type DialogRequest = {
+  title: string;
+  message?: string;
+  // Without onConfirm it's just a message with an OK button
+  onConfirm?: () => void;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  destructive?: boolean;
 };
 
-export const confirmAction = (message: string, onConfirm: () => void, confirmLabel = 'OK') => {
-  if (Platform.OS === 'web') {
-    if (window.confirm(message)) onConfirm();
-  } else {
-    Alert.alert('Confirm', message, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: confirmLabel, onPress: onConfirm },
-    ]);
-  }
-};
+let host: ((request: DialogRequest) => void) | null = null;
+export const setDialogHost = (show: typeof host) => { host = show; };
+
+export const showAlert = (title: string, message?: string) => host?.({ title, message });
+
+export const confirmAction = (request: DialogRequest & { onConfirm: () => void }) => host?.(request);

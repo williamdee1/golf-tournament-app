@@ -4,17 +4,29 @@ const authRouter = require('./auth');
 const persistence = require('../services/persistence');
 const emailService = require('../services/emailService');
 const scoring = require('../services/scoring');
+const { playerStats } = require('../services/playerStats');
 
 const router = express.Router();
 
 // Initialised empty; populated async by initTournaments() at server startup
 let tournaments = [];
+// Deleted tournaments are kept for a while so their creator can bring them back: { tournament, deletedAt }
+let deletedTournaments = [];
+const KEEP_DELETED_MS = 30 * 24 * 60 * 60 * 1000;
 
 const saveTournaments = () => persistence.save('tournaments', tournaments);
+const saveDeletedTournaments = () => persistence.save('deleted_tournaments', deletedTournaments);
 
 const initTournaments = async () => {
   tournaments = await persistence.load('tournaments', []);
-  console.log(`🏆 ${tournaments.length} tournaments loaded`);
+  // One that's in both lists was caught between the two saves of a delete or a restore: it's still live
+  deletedTournaments = (await persistence.load('deleted_tournaments', []))
+    .filter(d => !tournaments.some(t => t.id === d.tournament.id))
+    .filter(d => Date.now() - Date.parse(d.deletedAt) < KEEP_DELETED_MS);
+  // Players in old tournaments carry a copy of their email address, which everyone in the tournament
+  // was sent. Nothing uses it (the address itself stays on their account).
+  [...tournaments, ...deletedTournaments.map(d => d.tournament)].forEach(t => (t.players || []).forEach(p => { delete p.email; }));
+  console.log(`🏆 ${tournaments.length} tournaments loaded (${deletedTournaments.length} recently deleted)`);
 };
 
 router.initTournaments = initTournaments;
@@ -73,6 +85,14 @@ const canScoreFor = (tournament, user, targetPlayerId, courseId) =>
   tournament.createdBy === user.id ||
   (tournament.scorecards || []).some(sc =>
     sc.courseId === courseId && sc.playerIds.includes(user.id) && sc.playerIds.includes(targetPlayerId));
+
+// A submitted scorecard locks its players' scores on that course until it's re-opened. Someone who is
+// also on another scorecard there that's still open can carry on.
+const isCardSubmitted = (tournament, playerId, courseId) => {
+  const cards = (tournament.scorecards || []).filter(sc => sc.courseId === courseId && sc.playerIds.includes(playerId));
+  return cards.length > 0 && cards.every(sc => sc.submitted);
+};
+const submittedError = (what) => ({ error: `${what} wasn't changed because the scorecard has been submitted. Re-open it to make changes.` });
 
 // Once a tournament has ended only its creator can still change it (e.g. to fix a mistake)
 const isLockedFor = (tournament, user) => tournament.status === 'completed' && tournament.createdBy !== user.id;
@@ -134,8 +154,8 @@ const setScorecardPlayers = (tournament, scorecard, players, guests) => {
 };
 
 // Keeps the copies of a player's name and handicap index stored in tournaments up to date
-const updateUserInTournaments = (user) => {
-  for (const tournament of tournaments) {
+const updateUserInTournaments = async (user) => {
+  for (const tournament of [...tournaments, ...deletedTournaments.map(d => d.tournament)]) {
     for (const player of tournament.players || []) {
       if (player.id === user.id) {
         player.username = user.username;
@@ -148,6 +168,7 @@ const updateUserInTournaments = (user) => {
       if (scorecard.playerNames && Object.hasOwn(scorecard.playerNames, user.id)) scorecard.playerNames[user.id] = user.username;
     }
   }
+  if (deletedTournaments.length > 0) await saveDeletedTournaments();
   return saveTournaments();
 };
 
@@ -158,6 +179,8 @@ const buildTournamentSummary = (tournament) => {
   const format = scoring.formatOf(tournament);
   const standings = scoring.playerStandings(tournament).map(s => ({
     username: s.player.username,
+    position: scoring.positionText(s),
+    isWinner: s.position === 1,
     rounds: s.rounds,
     value: s.value,
     roundsCounted: s.roundsCounted,
@@ -191,7 +214,6 @@ const buildTournamentSummary = (tournament) => {
 const newPlayerEntry = (user, isCreator) => ({
   id: user.id,
   username: user.username,
-  email: user.email,
   handicapIndex: user.handicapIndex,
   joinedAt: new Date().toISOString(),
   isCreator
@@ -243,6 +265,9 @@ const seriesNameOf = (tournament) => {
   return first.replace(/\b(19|20)\d{2}\b/g, '').replace(/\s+/g, ' ').trim() || first;
 };
 
+// "Rob" / "Rob & Tim" for everyone sharing a position
+const joinNames = (standings) => standings.map(st => st.player.username).join(' & ');
+
 // Results across every season of a competition: each season's winner, every player's totals, and overall counts
 const seriesStats = (tournament) => {
   const seasons = getSeasons(tournament);
@@ -252,7 +277,7 @@ const seriesStats = (tournament) => {
   const seasonRows = seasons.map(season => {
     const format = scoring.formatOf(season);
     const standings = scoring.playerStandings(season);
-    const leader = standings[0] && standings[0].value !== null ? standings[0] : null;
+    const leaders = scoring.leadersOf(standings);
     const finished = season.status === 'completed';
 
     standings.forEach(st => {
@@ -268,7 +293,7 @@ const seriesStats = (tournament) => {
         entry.points += round.points;
         if (entry.bestRound === null || round.points > entry.bestRound) entry.bestRound = round.points;
       });
-      if (finished && leader && leader.player.id === st.player.id) entry.wins += 1;
+      if (finished && st.position === 1) entry.wins += 1;
       players.set(st.player.id, entry);
       totals.birdies += st.birdies;
       totals.eagles += st.eagles;
@@ -283,7 +308,7 @@ const seriesStats = (tournament) => {
       players: (season.players || []).length,
       courses: (season.courses || []).length,
       format: scoring.describeFormat(format),
-      leader: leader ? { username: leader.player.username, value: scoring.formatValue(leader.value, format) } : null
+      leader: leaders.length > 0 ? { username: joinNames(leaders), value: scoring.formatValue(leaders[0].value, format) } : null
     };
   });
 
@@ -340,14 +365,15 @@ const findScoreConflict = (fromId, toId) => tournaments.find(t =>
 // Where both accounts are in a tournament, the old account's handicaps win; callers check
 // findScoreConflict first so no scores are lost.
 const transferTournaments = (from, to) => {
-  tournaments.filter(t => isPlayerIn(t, from.id)).forEach(t => {
+  const deleted = deletedTournaments.map(d => d.tournament);
+  [...tournaments, ...deleted].filter(t => isPlayerIn(t, from.id)).forEach(t => {
     if (isPlayerIn(t, to.id)) {
       t.players = t.players.filter(p => p.id !== from.id);
     } else {
       const entry = t.players.find(p => p.id === from.id);
       entry.id = to.id;
       entry.username = to.username;
-      addToUserTournaments(to.id, t.id, t.createdBy === from.id ? 'creator' : 'player');
+      if (!deleted.includes(t)) addToUserTournaments(to.id, t.id, t.createdBy === from.id ? 'creator' : 'player');
     }
 
     if (t.createdBy === from.id) {
@@ -375,6 +401,12 @@ const transferTournaments = (from, to) => {
     });
   });
   saveTournaments();
+  if (deleted.length > 0) saveDeletedTournaments();
+};
+
+const removeFromUserTournaments = (userId, tournamentId) => {
+  const user = authRouter.users.find(u => u.id === userId);
+  if (user) user.tournaments = (user.tournaments || []).filter(t => t.id !== tournamentId);
 };
 
 router.findScoreConflict = findScoreConflict;
@@ -427,6 +459,87 @@ router.post('/', authRouter.authenticateUser, (req, res) => {
       error: 'Tournament creation failed',
       message: error.message
     });
+  }
+});
+
+// Everything the home screen shows, in one request: the user's tournaments with where they stand in
+// each, the rounds they have open, and any tournaments of theirs that can still be restored
+router.get('/mine', authRouter.authenticateUser, (req, res) => {
+  try {
+    const user = req.user;
+    const mine = tournaments.filter(t => isPlayerIn(t, user.id) || t.createdBy === user.id);
+
+    const rows = mine.map(t => {
+      const format = scoring.formatOf(t);
+      const standings = scoring.playerStandings(t);
+      const leaders = scoring.leadersOf(standings);
+      const me = standings.find(st => st.player.id === user.id);
+      return {
+        id: t.id,
+        name: t.name,
+        status: t.status,
+        createdAt: t.createdAt,
+        isCreator: t.createdBy === user.id,
+        coursesCount: t.courses.length,
+        playersCount: t.players.length,
+        leader: leaders.length > 0
+          ? { names: joinNames(leaders), value: scoring.formatValue(leaders[0].value, format), isMe: leaders.includes(me) }
+          : null,
+        me: me && me.position !== null ? { position: scoring.positionText(me), value: scoring.formatValue(me.value, format) } : null
+      };
+    });
+
+    const openRounds = mine.filter(t => t.status !== 'completed').flatMap(t =>
+      (t.scorecards || [])
+        .filter(sc => !sc.submitted && sc.playerIds.includes(user.id) && findCourse(t, sc.courseId))
+        .map(sc => {
+          const holes = findCourse(t, sc.courseId).holes || [];
+          const scoreOf = (id, number) => (GUEST_ID.test(id) ? sc.guestScores?.[id] : t.scores?.[id]?.[sc.courseId])?.[number];
+          return {
+            tournamentId: t.id,
+            tournamentName: t.name,
+            scorecardId: sc.id,
+            courseName: sc.courseName,
+            players: Object.values(sc.playerNames),
+            holesPlayed: holes.filter((hole, i) => sc.playerIds.every(id => scoring.isScored(scoreOf(id, scoring.holeNumberOf(hole, i))))).length,
+            holesTotal: holes.length,
+            createdAt: sc.createdAt
+          };
+        }));
+
+    const newestFirst = (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
+    res.json({
+      success: true,
+      tournaments: rows.sort(newestFirst),
+      openRounds: openRounds.sort(newestFirst),
+      deleted: deletedTournaments
+        .filter(d => d.tournament.createdBy === user.id && Date.now() - Date.parse(d.deletedAt) < KEEP_DELETED_MS)
+        .map(d => ({
+          id: d.tournament.id,
+          name: d.tournament.name,
+          deletedAt: d.deletedAt,
+          daysLeft: Math.max(1, Math.ceil((KEEP_DELETED_MS - (Date.now() - Date.parse(d.deletedAt))) / (24 * 60 * 60 * 1000)))
+        }))
+    });
+  } catch (error) {
+    console.error('❌ Get my tournaments error:', error);
+    res.status(500).json({ error: 'Failed to load your tournaments', message: error.message });
+  }
+});
+
+// A player's record over every tournament they've shared with whoever is asking (all of them for yourself)
+router.get('/players/:playerId/stats', authRouter.authenticateUser, (req, res) => {
+  try {
+    const { playerId } = req.params;
+    const shared = tournaments.filter(t => isPlayerIn(t, playerId) && isPlayerIn(t, req.user.id));
+    const player = authRouter.users.find(u => u.id === playerId);
+    if (!player || (shared.length === 0 && playerId !== req.user.id)) {
+      return res.status(404).json({ error: 'Player not found' });
+    }
+    res.json({ success: true, player: { id: player.id, username: player.username }, ...playerStats(shared, playerId) });
+  } catch (error) {
+    console.error('❌ Get player stats error:', error);
+    res.status(500).json({ error: 'Failed to load the stats', message: error.message });
   }
 });
 
@@ -547,6 +660,10 @@ router.post('/:id/join', authRouter.authenticateUser, (req, res) => {
       });
     }
 
+    if (tournament.status === 'completed') {
+      return res.status(403).json({ error: 'This tournament has finished, so new players can\'t join it' });
+    }
+
     tournaments[tournamentIndex].players.push(newPlayerEntry(user, false));
     addToUserTournaments(user.id, tournament.id, 'player');
 
@@ -629,7 +746,9 @@ router.post('/:id/courses', authRouter.authenticateUser, (req, res) => {
   }
 });
 
-// Remove course from existing tournament
+// Remove course from existing tournament (creator only). It's kept aside in removedCourses, and its
+// scores and scorecards stay where they are, so it can be put back exactly as it was.
+const MAX_REMOVED_COURSES = 10;
 router.delete('/:id/courses/:courseId', authRouter.authenticateUser, (req, res) => {
   try {
     const { id, courseId } = req.params;
@@ -644,15 +763,11 @@ router.delete('/:id/courses/:courseId', authRouter.authenticateUser, (req, res) 
 
     const tournament = tournaments[tournamentIndex];
 
-    // Check if user is part of this tournament
-    const isPlayer = tournament.players.some(p => p.id === user.id);
-    if (!isPlayer) {
+    if (tournament.createdBy !== user.id) {
       return res.status(403).json({
-        error: 'You are not part of this tournament'
+        error: 'Only the tournament creator can remove a course'
       });
     }
-
-    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
 
     // Remove course from tournament
     const courseIndex = tournaments[tournamentIndex].courses.findIndex(c => c.id === courseId);
@@ -664,6 +779,10 @@ router.delete('/:id/courses/:courseId', authRouter.authenticateUser, (req, res) 
 
     const removedCourse = tournaments[tournamentIndex].courses[courseIndex];
     tournaments[tournamentIndex].courses.splice(courseIndex, 1);
+    tournament.removedCourses = [
+      { course: removedCourse, index: courseIndex, removedAt: new Date().toISOString() },
+      ...(tournament.removedCourses || [])
+    ].slice(0, MAX_REMOVED_COURSES);
     saveTournaments();
 
     console.log(`✅ Course "${removedCourse.name}" removed from tournament: ${tournament.name} (ID: ${id}) by ${user.username}`);
@@ -680,6 +799,30 @@ router.delete('/:id/courses/:courseId', authRouter.authenticateUser, (req, res) 
       error: 'Failed to remove course from tournament',
       message: error.message
     });
+  }
+});
+
+// Put a removed course back where it was, with its scores and scorecards (creator only)
+router.post('/:id/courses/:courseId/restore', authRouter.authenticateUser, async (req, res) => {
+  try {
+    const tournament = tournaments.find(t => t.id === req.params.id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    if (tournament.createdBy !== req.user.id) {
+      return res.status(403).json({ error: 'Only the tournament creator can restore a course' });
+    }
+    const removed = (tournament.removedCourses || []).find(r => r.course.id === req.params.courseId);
+    if (!removed) return res.status(404).json({ error: 'That course can no longer be restored' });
+
+    tournament.removedCourses = tournament.removedCourses.filter(r => r !== removed);
+    tournament.courses.splice(Math.min(removed.index, tournament.courses.length), 0, removed.course);
+    if (!(await saveTournaments())) {
+      return res.status(500).json({ error: 'Failed to restore the course' });
+    }
+    console.log(`✅ Course "${removed.course.name}" restored to ${tournament.name} (${tournament.id})`);
+    res.json({ success: true, tournament });
+  } catch (error) {
+    console.error('❌ Restore course error:', error);
+    res.status(500).json({ error: 'Failed to restore the course', message: error.message });
   }
 });
 
@@ -729,8 +872,68 @@ router.put('/:id/courses/:courseId', authRouter.authenticateUser, (req, res) => 
   }
 });
 
-// Delete tournament (creator only)
-router.delete('/:id', authRouter.authenticateUser, (req, res) => {
+// Rename a tournament (creator only)
+router.put('/:id/name', authRouter.authenticateUser, async (req, res) => {
+  try {
+    const tournament = tournaments.find(t => t.id === req.params.id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    if (tournament.createdBy !== req.user.id) {
+      return res.status(403).json({ error: 'Only the tournament creator can rename it' });
+    }
+    const name = String(req.body.name || '').replace(/\s+/g, ' ').trim();
+    if (name.length < 1 || name.length > 80) {
+      return res.status(400).json({ error: 'The name must be 1 to 80 characters' });
+    }
+    tournament.name = name;
+    if (!(await saveTournaments())) return res.status(500).json({ error: 'Failed to save the name' });
+    res.json({ success: true, tournament });
+  } catch (error) {
+    console.error('❌ Rename tournament error:', error);
+    res.status(500).json({ error: 'Failed to rename the tournament', message: error.message });
+  }
+});
+
+// Remove a player (creator), or leave (yourself). Their scores stay stored, so they come back if the
+// player joins again. They come off the tournament's scorecards, and one with nobody left on it goes.
+router.delete('/:id/players/:playerId', authRouter.authenticateUser, async (req, res) => {
+  try {
+    const { id, playerId } = req.params;
+    const user = req.user;
+    const tournament = tournaments.find(t => t.id === id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    if (tournament.createdBy !== user.id && playerId !== user.id) {
+      return res.status(403).json({ error: 'Only the tournament creator can remove players' });
+    }
+    if (playerId === tournament.createdBy) {
+      return res.status(400).json({ error: 'The creator can\'t leave their own tournament' });
+    }
+    if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
+    const player = tournament.players.find(p => p.id === playerId);
+    if (!player) return res.status(404).json({ error: 'Player not found in this tournament' });
+
+    tournament.players = tournament.players.filter(p => p !== player);
+    (tournament.scorecards || []).filter(sc => sc.playerIds.includes(playerId)).forEach(sc => {
+      sc.playerIds = sc.playerIds.filter(pid => pid !== playerId);
+      delete sc.playerNames[playerId];
+      sc.sideGame = sanitizeSideGame(sc.sideGame, sc.playerIds);
+    });
+    tournament.scorecards = (tournament.scorecards || []).filter(sc => sc.playerIds.length > 0);
+    removeFromUserTournaments(playerId, id);
+
+    const saved = await saveTournaments();
+    if (!(await authRouter.saveUsers()) || !saved) {
+      return res.status(500).json({ error: 'Failed to save the change' });
+    }
+    console.log(`✅ ${player.username} ${playerId === user.id ? 'left' : 'was removed from'} ${tournament.name} (${id})`);
+    res.json(playerId === user.id ? { success: true } : { success: true, tournament });
+  } catch (error) {
+    console.error('❌ Remove player error:', error);
+    res.status(500).json({ error: 'Failed to remove the player', message: error.message });
+  }
+});
+
+// Delete tournament (creator only). It can be restored for 30 days.
+router.delete('/:id', authRouter.authenticateUser, async (req, res) => {
   try {
     const { id } = req.params;
     const user = req.user;
@@ -751,26 +954,16 @@ router.delete('/:id', authRouter.authenticateUser, (req, res) => {
       });
     }
 
-    // Remove tournament from user's tournaments list
-    const userIndex = authRouter.users.findIndex(u => u.id === user.id);
-    if (userIndex !== -1) {
-      authRouter.users[userIndex].tournaments = authRouter.users[userIndex].tournaments.filter(
-        t => t.id !== tournament.id
-      );
+    // The restorable copy has to be stored before the tournament goes
+    const entry = { tournament, deletedAt: new Date().toISOString() };
+    deletedTournaments = [entry, ...deletedTournaments.filter(d => d.tournament.id !== id && Date.now() - Date.parse(d.deletedAt) < KEEP_DELETED_MS)];
+    if (!(await saveDeletedTournaments())) {
+      deletedTournaments = deletedTournaments.filter(d => d !== entry);
+      return res.status(500).json({ error: 'Failed to delete the tournament. Nothing was changed.' });
     }
 
-    // Remove tournament from all players' tournament lists
-    tournament.players.forEach(player => {
-      const playerIndex = authRouter.users.findIndex(u => u.id === player.id);
-      if (playerIndex !== -1) {
-        authRouter.users[playerIndex].tournaments = authRouter.users[playerIndex].tournaments.filter(
-          t => t.id !== tournament.id
-        );
-      }
-    });
-
-    // Remove tournament from tournaments array
-    tournaments.splice(tournamentIndex, 1);
+    [user, ...tournament.players].forEach(player => removeFromUserTournaments(player.id, id));
+    tournaments = tournaments.filter(t => t !== tournament);
     saveTournaments();
     authRouter.saveUsers();
 
@@ -787,6 +980,32 @@ router.delete('/:id', authRouter.authenticateUser, (req, res) => {
       error: 'Failed to delete tournament',
       message: error.message
     });
+  }
+});
+
+// Bring back a deleted tournament with everything in it (its creator only)
+router.post('/:id/restore', authRouter.authenticateUser, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const entry = deletedTournaments.find(d => d.tournament.id === id && d.tournament.createdBy === req.user.id);
+    if (!entry || tournaments.some(t => t.id === id)) {
+      return res.status(404).json({ error: 'That tournament can no longer be restored' });
+    }
+    const { tournament } = entry;
+    tournaments.push(tournament);
+    if (!(await saveTournaments())) {
+      tournaments = tournaments.filter(t => t !== tournament);
+      return res.status(500).json({ error: 'Failed to restore the tournament' });
+    }
+    deletedTournaments = deletedTournaments.filter(d => d !== entry);
+    tournament.players.forEach(p => addToUserTournaments(p.id, id, p.id === tournament.createdBy ? 'creator' : 'player'));
+    saveDeletedTournaments();
+    authRouter.saveUsers();
+    console.log(`♻️ Tournament restored: ${tournament.name} (${id}) by ${req.user.username}`);
+    res.json({ success: true, tournament: { id, name: tournament.name } });
+  } catch (error) {
+    console.error('❌ Restore tournament error:', error);
+    res.status(500).json({ error: 'Failed to restore the tournament', message: error.message });
   }
 });
 
@@ -1153,6 +1372,10 @@ router.put('/:id/handicap/:courseId', authRouter.authenticateUser, async (req, r
       return res.status(400).json({ error: 'Invalid course handicap value' });
     }
 
+    if (tournament.handicaps?.[playerId]?.[courseId] !== courseHandicap && isCardSubmitted(tournament, playerId, courseId)) {
+      return res.status(403).json(submittedError('The handicap'));
+    }
+
     // Initialize handicaps structure if it doesn't exist
     if (!tournaments[tournamentIndex].handicaps) tournaments[tournamentIndex].handicaps = {};
     if (!tournaments[tournamentIndex].handicaps[playerId]) tournaments[tournamentIndex].handicaps[playerId] = {};
@@ -1167,8 +1390,7 @@ router.put('/:id/handicap/:courseId', authRouter.authenticateUser, async (req, r
 
     res.json({
       success: true,
-      message: 'Course handicap saved successfully',
-      tournament: tournaments[tournamentIndex]
+      message: 'Course handicap saved successfully'
     });
 
   } catch (error) {
@@ -1321,6 +1543,10 @@ router.put('/:id/scorecards/:scorecardId/guest-score/:holeNumber', authRouter.au
       return res.status(400).json({ error: 'Invalid score value' });
     }
 
+    if (sc.submitted && score !== (sc.guestScores?.[guestId]?.[holeNumber] ?? null)) {
+      return res.status(403).json(submittedError(`Hole ${holeNumber} for ${sc.playerNames[guestId]}`));
+    }
+
     if (!sc.guestScores) sc.guestScores = {};
     if (!sc.guestScores[guestId]) sc.guestScores[guestId] = {};
     if (score === null) {
@@ -1349,6 +1575,10 @@ router.put('/:id/scorecards/:scorecardId/guest-handicap', authRouter.authenticat
 
     if (typeof courseHandicap !== 'number' || courseHandicap < 0 || courseHandicap > 54) {
       return res.status(400).json({ error: 'Invalid course handicap value' });
+    }
+
+    if (sc.submitted && sc.guestHandicaps?.[guestId] !== courseHandicap) {
+      return res.status(403).json(submittedError('The handicap'));
     }
 
     if (!sc.guestHandicaps) sc.guestHandicaps = {};
@@ -1398,7 +1628,7 @@ router.delete('/:id/scorecards/:scorecardId', authRouter.authenticateUser, (req,
 });
 
 // Submit a group scorecard (mark as completed)
-router.patch('/:id/scorecards/:scorecardId/submit', authRouter.authenticateUser, (req, res) => {
+router.patch('/:id/scorecards/:scorecardId/submit', authRouter.authenticateUser, async (req, res) => {
   try {
     const { id, scorecardId } = req.params;
     const user = req.user;
@@ -1416,13 +1646,13 @@ router.patch('/:id/scorecards/:scorecardId/submit', authRouter.authenticateUser,
 
     const scorecard = scorecards[scorecardIndex];
     const isInScorecard = scorecard.playerIds.includes(user.id);
-    if (!isInScorecard && tournament.createdBy !== user.id) {
+    if (!isInScorecard && scorecard.createdBy !== user.id && tournament.createdBy !== user.id) {
       return res.status(403).json({ error: 'Only scorecard players can submit it' });
     }
     if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
 
     tournaments[tournamentIndex].scorecards[scorecardIndex].submitted = true;
-    saveTournaments();
+    if (!(await saveTournaments())) return res.status(500).json({ error: 'Failed to save. Please try again.' });
 
     console.log(`✅ Scorecard ${scorecardId} submitted in tournament ${id} by ${user.username}`);
     res.json({ success: true, tournament: tournaments[tournamentIndex] });
@@ -1434,7 +1664,7 @@ router.patch('/:id/scorecards/:scorecardId/submit', authRouter.authenticateUser,
 });
 
 // Unsubmit a group scorecard (re-open for editing)
-router.patch('/:id/scorecards/:scorecardId/unsubmit', authRouter.authenticateUser, (req, res) => {
+router.patch('/:id/scorecards/:scorecardId/unsubmit', authRouter.authenticateUser, async (req, res) => {
   try {
     const { id, scorecardId } = req.params;
     const user = req.user;
@@ -1452,13 +1682,13 @@ router.patch('/:id/scorecards/:scorecardId/unsubmit', authRouter.authenticateUse
 
     const scorecard = scorecards[scorecardIndex];
     const isInScorecard = scorecard.playerIds.includes(user.id);
-    if (!isInScorecard && tournament.createdBy !== user.id) {
+    if (!isInScorecard && scorecard.createdBy !== user.id && tournament.createdBy !== user.id) {
       return res.status(403).json({ error: 'Only scorecard players can edit it' });
     }
     if (isLockedFor(tournament, user)) return res.status(403).json(LOCKED_ERROR);
 
     tournaments[tournamentIndex].scorecards[scorecardIndex].submitted = false;
-    saveTournaments();
+    if (!(await saveTournaments())) return res.status(500).json({ error: 'Failed to save. Please try again.' });
 
     console.log(`✅ Scorecard ${scorecardId} re-opened in tournament ${id} by ${user.username}`);
     res.json({ success: true, tournament: tournaments[tournamentIndex] });
@@ -1519,6 +1749,12 @@ router.put('/:id/scores/:courseId/:holeNumber', authRouter.authenticateUser, asy
       return res.status(400).json({ error: 'Invalid score value' });
     }
 
+    // A repeat of what's already stored is fine (e.g. a retry after the first reply got lost)
+    const stored = tournament.scores?.[playerId]?.[courseId]?.[holeNumber] ?? null;
+    if (score !== stored && isCardSubmitted(tournament, playerId, courseId)) {
+      return res.status(403).json(submittedError(`Hole ${holeNumber} for ${playerName}`));
+    }
+
     // Initialize scores structure if it doesn't exist
     if (!tournaments[tournamentIndex].scores) tournaments[tournamentIndex].scores = {};
     if (!tournaments[tournamentIndex].scores[playerId]) tournaments[tournamentIndex].scores[playerId] = {};
@@ -1539,8 +1775,7 @@ router.put('/:id/scores/:courseId/:holeNumber', authRouter.authenticateUser, asy
 
     res.json({
       success: true,
-      message: 'Score saved successfully',
-      tournament: tournaments[tournamentIndex]
+      message: 'Score saved successfully'
     });
 
   } catch (error) {
