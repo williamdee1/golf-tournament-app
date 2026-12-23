@@ -211,7 +211,7 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#E2E6DF',
+    backgroundColor: '#E8E2D3',
   },
   // On a wide (desktop) browser keep the app phone-to-tablet width rather than stretching
   page: {

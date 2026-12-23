@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import Text from './Text';
-import { Button, CheckRow, Dialog, ErrorText, Field, FieldLabel, Icon, Segment } from './ui';
+import { Button, CheckRow, Dialog, ErrorText, Field, FieldLabel, Icon, Choices } from './ui';
 import { MATCH_ALLOWANCES } from '../utils/scoring';
 import { colors } from '../theme';
 
@@ -15,6 +15,8 @@ export type GroupDraft = { playerIds: string[]; guestPlayers: Member[]; sideGame
 type Props = {
   title: string;
   subtitle?: string;
+  // Slides up from the bottom instead of opening in the middle
+  sheet?: boolean;
   saveLabel: string;
   players: any[]; // everyone in the tournament
   userId?: string;
@@ -38,7 +40,7 @@ const SIDE_GAMES: { key: SideGameType; label: string }[] = [
 
 // Who's on a scorecard and its side game, for starting one or changing it later.
 // Mount it when it's needed, so it starts from the scorecard as it is.
-export default function GroupEditor({ title, subtitle, saveLabel, players, userId, initial, keepUser, onSave, onClose }: Props) {
+export default function GroupEditor({ title, subtitle, sheet, saveLabel, players, userId, initial, keepUser, onSave, onClose }: Props) {
   const [playerIds, setPlayerIds] = useState(initial.playerIds);
   const [guests, setGuests] = useState(initial.guestPlayers);
   const [guestName, setGuestName] = useState('');
@@ -95,13 +97,13 @@ export default function GroupEditor({ title, subtitle, saveLabel, players, userI
   return (
     <Dialog
       visible
-      wide
+      sheet={sheet}
       onClose={onClose}
       title={title}
       subtitle={subtitle}
       actions={(
         <>
-          <Button variant="secondary" label="Cancel" onPress={onClose} style={{ flex: 1 }} />
+          <Button variant="cancel" label="Cancel" onPress={onClose} style={{ flex: 1 }} />
           <Button label={isSaving ? 'Saving...' : saveLabel} onPress={save} disabled={isSaving} style={{ flex: 1 }} />
         </>
       )}
@@ -120,7 +122,7 @@ export default function GroupEditor({ title, subtitle, saveLabel, players, userI
         );
       })}
 
-      <FieldLabel>Guests without an account</FieldLabel>
+      <FieldLabel>Guests</FieldLabel>
       {guests.map(guest => (
         <View key={guest.id} style={styles.guestRow}>
           <Text style={styles.name}>{guest.name}</Text>
@@ -136,19 +138,19 @@ export default function GroupEditor({ title, subtitle, saveLabel, players, userI
       ))}
       <View style={styles.guestAdd}>
         <Field style={{ flex: 1, minWidth: 0 }} placeholder="Guest name" value={guestName} onChangeText={setGuestName} onSubmitEditing={addGuest} maxLength={40} />
-        <Button variant="secondary" label="Add" onPress={addGuest} disabled={!guestName.trim()} />
+        <Button label="Add" onPress={addGuest} disabled={!guestName.trim()} />
       </View>
 
       <FieldLabel>Side game</FieldLabel>
       <View style={styles.gameGrid}>
-        <Segment options={SIDE_GAMES.slice(0, 2)} value={game} onChange={setGame} />
-        <Segment options={SIDE_GAMES.slice(2)} value={game} onChange={setGame} />
+        <Choices options={SIDE_GAMES.slice(0, 2)} value={game} onChange={setGame} />
+        <Choices options={SIDE_GAMES.slice(2)} value={game} onChange={setGame} />
       </View>
 
       {game === 'topX' && (
         <>
           <Text style={styles.note}>Adds up the group's best Stableford scores on each hole. How many count?</Text>
-          <Segment options={[1, 2, 3].map(x => ({ key: x, label: `Best ${x}` }))} value={topX} onChange={setTopX} />
+          <Choices options={[1, 2, 3].map(x => ({ key: x, label: `Best ${x}` }))} value={topX} onChange={setTopX} />
         </>
       )}
       {game === 'team' && <Text style={styles.note}>Each team's Stableford points are added up on every hole.</Text>}
@@ -157,7 +159,7 @@ export default function GroupEditor({ title, subtitle, saveLabel, players, userI
           <Text style={styles.note}>
             One a side for singles, two for better ball. The lower net score wins the hole. Handicap allowance (90% is usual for better ball):
           </Text>
-          <Segment options={MATCH_ALLOWANCES.map(pct => ({ key: pct, label: `${pct}%` }))} value={allowance} onChange={setAllowance} />
+          <Choices options={MATCH_ALLOWANCES.map(pct => ({ key: pct, label: `${pct}%` }))} value={allowance} onChange={setAllowance} />
         </>
       )}
       {(game === 'team' || game === 'match') && (
@@ -165,8 +167,8 @@ export default function GroupEditor({ title, subtitle, saveLabel, players, userI
           {members.map((member, index) => (
             <View key={member.id} style={styles.sideRow}>
               <Text style={styles.name} numberOfLines={2}>{member.name}</Text>
-              <Segment<Side>
-                style={{ width: game === 'match' ? 168 : 120 }}
+              <Choices<Side>
+                style={{ width: game === 'match' ? 176 : 116 }}
                 options={[{ key: 0, label: 'A' }, { key: 1, label: 'B' }, ...(game === 'match' ? [{ key: -1 as Side, label: 'Out' }] : [])]}
                 value={game === 'team' && sideOf(member.id, index) === -1 ? 0 : sideOf(member.id, index)}
                 onChange={side => setSides(prev => ({
@@ -213,8 +215,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   note: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 18,
     color: colors.muted,
     marginTop: 12,
     marginBottom: 8,

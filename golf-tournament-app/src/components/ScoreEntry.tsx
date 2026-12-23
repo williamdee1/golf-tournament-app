@@ -5,7 +5,7 @@ import ScoreMark from './ScoreMark';
 import { Button, Dialog, Field, Icon } from './ui';
 import { Hole, pickupScore, scoreLook, stablefordPoints } from '../utils/scoring';
 import { plural } from '../utils/courses';
-import { colors, radius } from '../theme';
+import { colors, fonts, radius } from '../theme';
 
 // How scores are entered, the same on the group scorecard and on your own card
 
@@ -36,7 +36,7 @@ export function ScoreStepper(props: Common & { onChange: (score: number) => void
   return (
     <View style={styles.stepper}>
       <TouchableOpacity style={styles.step} onPress={() => step(-1)} accessibilityRole="button" accessibilityLabel={`One less for ${playerName}`}>
-        <Icon name="minus" size={19} color={colors.green} />
+        <Icon name="minus" size={18} color={colors.green} />
       </TouchableOpacity>
       <ScoreSlot hole={hole} score={score} pickedUp={pickedUp} />
       <TouchableOpacity
@@ -48,7 +48,7 @@ export function ScoreStepper(props: Common & { onChange: (score: number) => void
         accessibilityLabel={`One more for ${playerName}`}
         accessibilityHint="Hold to pick up"
       >
-        <Icon name="plus" size={19} color={colors.onGreen} />
+        <Icon name="plus" size={18} color={colors.cream} />
       </TouchableOpacity>
     </View>
   );
@@ -86,19 +86,19 @@ export function QuickScores(props: Common & { onPick: (score: number) => void; o
       {!!hole.par && (
         <View style={styles.quickRow}>
           {QUICK_SCORES.map(({ diff, label }) => choice(label, String(hole.par! + diff), score === hole.par! + diff && !pickedUp, () => onPick(hole.par! + diff)))}
-          {choice('Pick up', '–', !!pickedUp, () => onPickUp(pickUpFor(props)))}
+          {choice('Pick up', 'P/U', !!pickedUp, () => onPickUp(pickUpFor(props)))}
         </View>
       )}
-      {score !== undefined && (
-        <View style={styles.quickFoot}>
-          <Text style={styles.quickInfo}>
-            {pickedUp ? 'Picked up' : hole.par ? scoreLook(score, hole.par).label : score}, {plural(points, 'point')}
-          </Text>
+      <View style={styles.quickFoot}>
+        <Text style={styles.quickInfo}>
+          {score === undefined ? 'Hold + to pick up' : `${pickedUp ? 'Picked up' : hole.par ? scoreLook(score, hole.par).label : score} · ${plural(points, 'pt')}`}
+        </Text>
+        {score !== undefined && (
           <TouchableOpacity style={styles.clear} onPress={onClear} accessibilityRole="button" accessibilityLabel={`Clear ${playerName}'s score for this hole`}>
             <Text style={styles.clearText}>Clear</Text>
           </TouchableOpacity>
-        </View>
-      )}
+        )}
+      </View>
     </View>
   );
 }
@@ -121,12 +121,13 @@ export function HandicapDialog({ playerName, handicap, onSave, onClose }: {
   return (
     <Dialog
       visible
+      centered
       onClose={onClose}
       title="Course handicap"
-      subtitle={`For ${playerName} on this course, from the club's handicap table.`}
+      subtitle={playerName}
       actions={(
         <>
-          <Button variant="secondary" label="Cancel" onPress={onClose} style={{ flex: 1 }} />
+          <Button variant="cancel" label="Cancel" onPress={onClose} style={{ flex: 1 }} />
           <Button label="Save" onPress={save} disabled={!valid} style={{ flex: 1 }} />
         </>
       )}
@@ -150,15 +151,14 @@ const styles = StyleSheet.create({
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
   },
   step: {
     width: 44,
     height: 44,
-    borderRadius: radius.control,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -173,11 +173,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   slotEmpty: {
-    fontSize: 20,
+    fontFamily: fonts.display,
+    fontSize: 28,
     color: colors.placeholder,
   },
   quickArea: {
-    marginTop: 10,
+    marginTop: 12,
+    gap: 8,
   },
   quickRow: {
     flexDirection: 'row',
@@ -186,10 +188,10 @@ const styles = StyleSheet.create({
   quick: {
     flex: 1,
     minHeight: 52,
-    borderRadius: radius.control,
+    borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSunk,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -198,45 +200,44 @@ const styles = StyleSheet.create({
     borderColor: colors.green,
   },
   quickValue: {
-    fontSize: 18,
-    fontWeight: '700',
-    lineHeight: 23,
+    fontFamily: fonts.display,
+    fontSize: 21,
+    fontWeight: '600',
     color: colors.ink,
+    lineHeight: 24,
   },
   quickLabel: {
-    fontSize: 12,
+    fontSize: 10,
     color: colors.muted,
   },
   quickTextSelected: {
-    color: colors.onGreen,
+    color: colors.cream,
   },
   quickFoot: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 44,
-    marginBottom: -8,
+    minHeight: 36,
   },
   quickInfo: {
-    fontSize: 14,
+    fontSize: 13,
     color: colors.muted,
   },
   clear: {
-    minHeight: 44,
+    minHeight: 36,
     justifyContent: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
   },
   clearText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.ink,
+    fontSize: 13,
+    color: colors.muted,
     textDecorationLine: 'underline',
   },
   handicapField: {
     marginTop: 16,
-    minHeight: 56,
-    fontSize: 24,
-    fontWeight: '700',
+    minHeight: 60,
+    fontFamily: fonts.display,
+    fontSize: 28,
     textAlign: 'center',
   },
 });

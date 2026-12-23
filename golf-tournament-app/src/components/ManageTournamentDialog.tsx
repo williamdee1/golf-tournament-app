@@ -61,7 +61,7 @@ export default function ManageTournamentDialog({ tournament, sessionToken, onDel
       title="Manage tournament"
       actions={(
         <>
-          <Button variant="secondary" label="Close" onPress={onClose} style={{ flex: 1 }} />
+          <Button variant="cancel" label="Close" onPress={onClose} style={{ flex: 1 }} />
           <Button label={isSaving ? 'Saving...' : 'Save name'} onPress={rename} disabled={!canSave} style={{ flex: 1 }} />
         </>
       )}
@@ -97,7 +97,7 @@ const styles = StyleSheet.create({
     color: colors.ink,
   },
   organiser: {
-    fontSize: 14,
+    fontSize: 13,
     color: colors.muted,
   },
 });

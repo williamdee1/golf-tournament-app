@@ -7,11 +7,11 @@ import { api } from '../services/api';
 import { loadTournament, saveHome, savedHome, useAutoRefresh } from '../services/tournamentStore';
 import { showAlert } from '../utils/notify';
 import { plural } from '../utils/courses';
-import { Button, Dialog, ErrorBox, ErrorText, Field, HeaderButton, Icon, LinkButton, SectionHeader } from '../components/ui';
+import { Button, Dialog, ErrorBox, ErrorText, Field, Icon, LinkButton, SectionHeader } from '../components/ui';
 import SaveStatusBanner from '../components/SaveStatusBanner';
 import ProfileDialog from '../components/ProfileDialog';
 import LinkAccountDialog from '../components/LinkAccountDialog';
-import { colors, fonts, radius } from '../theme';
+import { colors, fonts, radius, stripes } from '../theme';
 
 type Props = {
   navigation: AppNavigation;
@@ -118,7 +118,7 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
       {list.map((tournament, index) => (
         <TouchableOpacity
           key={tournament.id}
-          style={[styles.row, index === list.length - 1 && { borderBottomWidth: 0 }]}
+          style={[styles.row, index < list.length - 1 && styles.rowDivider]}
           onPress={() => openTournament(tournament.id, tournament.name)}
           accessibilityRole="button"
           activeOpacity={0.7}
@@ -126,7 +126,7 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
           <View style={{ flex: 1 }}>
             <Text style={styles.name} numberOfLines={2}>{tournament.name}</Text>
             <Text style={styles.meta} numberOfLines={2}>{leaderText(tournament)}</Text>
-            <Text style={styles.meta}>{plural(tournament.coursesCount, 'course')}, {plural(tournament.playersCount, 'player')}</Text>
+            <Text style={styles.meta}>{plural(tournament.coursesCount, 'course')} · {plural(tournament.playersCount, 'player')}</Text>
           </View>
           {tournament.me && (
             <View style={styles.position} accessibilityLabel={`Your position ${tournament.me.position}`}>
@@ -144,9 +144,25 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
     <View style={styles.container}>
       <SaveStatusBanner />
       <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
-        <View style={styles.header}>
-          <Text style={styles.wordmark} accessibilityRole="header">Caddie</Text>
-          <HeaderButton icon="user" label={user?.username || 'Profile'} accessibilityLabel="Your profile" onPress={() => openDialog('profile')} />
+        <View style={[styles.header, stripes]}>
+          <View style={styles.headerTop}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.wordmark} accessibilityRole="header">Caddie</Text>
+              <Text style={styles.welcome}>Welcome back, {user?.username}</Text>
+            </View>
+            <TouchableOpacity style={styles.avatarButton} onPress={() => openDialog('profile')} accessibilityRole="button" accessibilityLabel="Your profile" activeOpacity={0.8}>
+              <Text style={styles.avatarText}>{(user?.username || '?').charAt(0).toUpperCase()}</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.headerActions}>
+            <TouchableOpacity style={styles.headerPrimary} onPress={() => navigation.navigate('CreateTournament')} accessibilityRole="button" activeOpacity={0.85}>
+              <Icon name="plus" size={17} color={colors.green} />
+              <Text style={styles.headerPrimaryText}>New tournament</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.headerSecondary} onPress={() => openDialog('join')} accessibilityRole="button" activeOpacity={0.85}>
+              <Text style={styles.headerSecondaryText}>Join with a code</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={styles.body}>
@@ -159,7 +175,7 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
             <View key={round.scorecardId} style={styles.resume}>
               <Text style={styles.resumeLabel}>Your round in play</Text>
               <Text style={styles.resumeCourse}>{round.courseName}</Text>
-              <Text style={styles.meta}>{round.tournamentName}, with {round.players.length > 1 ? round.players.filter(name => name !== user?.username).join(', ') : 'just you'}</Text>
+              <Text style={styles.meta}>{round.tournamentName} · with {round.players.length > 1 ? round.players.filter(name => name !== user?.username).join(', ') : 'just you'}</Text>
               <View style={styles.resumeFoot}>
                 <Text style={styles.resumeProgress}>
                   {round.holesPlayed === 0 ? 'Not started' : `${round.holesPlayed} of ${round.holesTotal} holes scored`}
@@ -167,7 +183,7 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
                 <Button
                   label={round.holesPlayed === 0 ? 'Start' : 'Resume'}
                   onPress={() => navigation.navigate('GroupScorecard', { tournamentId: round.tournamentId, scorecardId: round.scorecardId })}
-                  style={{ minHeight: 44, minWidth: 116 }}
+                  style={{ minHeight: 44 }}
                 />
               </View>
             </View>
@@ -175,24 +191,27 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
 
           {active.length > 0 && (
             <View style={styles.section}>
-              <SectionHeader title="Tournaments" />
+              <SectionHeader title="My tournaments" />
               {renderList(active)}
             </View>
           )}
 
           {!!data && tournaments.length === 0 && (
-            <View style={[styles.card, styles.empty]}>
-              <Text style={styles.emptyTitle}>No tournaments yet</Text>
-              <Text style={styles.emptyText}>Set one up for your group, or join one with the link or code you've been sent.</Text>
+            <>
               {/* An empty account may be a new Google/Apple login made instead of linking an old one */}
-              <LinkButton label="Played before with a username and password?" onPress={() => openDialog('link')} style={{ marginTop: 6 }} />
-            </View>
+              <TouchableOpacity style={styles.linkPrompt} onPress={() => openDialog('link')} accessibilityRole="button" activeOpacity={0.8}>
+                <Text style={styles.linkPromptTitle}>Played before with a username and password?</Text>
+                <Text style={styles.linkPromptAction}>Link your old account ›</Text>
+              </TouchableOpacity>
+              <View style={styles.section}>
+                <SectionHeader title="My tournaments" />
+                <View style={[styles.card, styles.emptyState]}>
+                  <Text style={styles.emptyText}>No tournaments yet</Text>
+                  <Text style={styles.emptySubtext}>Start one for your group, or join with a code</Text>
+                </View>
+              </View>
+            </>
           )}
-
-          <View style={styles.actions}>
-            <Button label="New tournament" onPress={() => navigation.navigate('CreateTournament')} style={{ flex: 1 }} />
-            <Button variant="secondary" label="Join with a code" onPress={() => openDialog('join')} style={{ flex: 1 }} />
-          </View>
 
           {finished.length > 0 && (
             <View style={styles.section}>
@@ -211,7 +230,7 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
         visible={dialog === 'join'}
         onClose={() => setDialog(null)}
         title="Join a tournament"
-        subtitle="Enter the 6-character code from the organiser."
+        subtitle="Enter the 6-character code the organiser shared"
         actions={(
           <>
             <Button variant="secondary" label="Cancel" onPress={() => setDialog(null)} style={{ flex: 1 }} />
@@ -221,6 +240,7 @@ export default function HomeScreen({ navigation, user, sessionToken, onLogout, o
       >
         <Field
           style={styles.codeField}
+          placeholder="ABC123"
           value={code}
           onChangeText={text => { setCode(text.toUpperCase()); setJoinError(''); }}
           onSubmitEditing={join}
@@ -280,98 +300,148 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ground,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 16,
     backgroundColor: colors.green,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingHorizontal: 20,
+    paddingTop: 22,
+    paddingBottom: 24,
+  },
+  headerTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   wordmark: {
-    fontFamily: fonts.title,
-    color: colors.onGreen,
-    fontSize: 30,
-    lineHeight: 40,
+    fontFamily: fonts.display,
+    color: colors.cream,
+    fontSize: 40,
+    fontWeight: '600',
+    lineHeight: 44,
+  },
+  welcome: {
+    color: colors.creamMuted,
+    fontSize: 14,
+    marginTop: 2,
+  },
+  avatarButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1,
+    borderColor: colors.brassLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    fontFamily: fonts.display,
+    color: colors.cream,
+    fontSize: 24,
+    fontWeight: '600',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 22,
+  },
+  headerPrimary: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: radius.pill,
+    backgroundColor: colors.cream,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  headerPrimaryText: {
+    color: colors.green,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  headerSecondary: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.creamBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerSecondaryText: {
+    color: colors.cream,
+    fontSize: 15,
+    fontWeight: '600',
   },
   body: {
-    paddingHorizontal: 12,
-  },
-  loading: {
-    marginTop: 24,
-    fontSize: 15,
-    color: colors.muted,
-  },
-  offline: {
-    marginTop: 14,
-    fontSize: 14,
-    lineHeight: 20,
-    color: colors.danger,
+    paddingHorizontal: 16,
   },
   section: {
-    marginTop: 20,
+    marginTop: 26,
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
+    borderRadius: radius.lg,
+    paddingLeft: 18,
+    paddingRight: 8,
+  },
+  rowDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.hairline,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    minHeight: 76,
     paddingVertical: 12,
-    paddingLeft: 14,
-    paddingRight: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.hairline,
   },
   name: {
-    fontSize: 17,
-    lineHeight: 22,
+    flexShrink: 1,
+    fontFamily: fonts.display,
+    fontSize: 24,
     fontWeight: '600',
     color: colors.ink,
+    lineHeight: 28,
   },
   meta: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
     color: colors.muted,
+    marginTop: 3,
   },
   position: {
     alignItems: 'flex-end',
-    minWidth: 36,
   },
   positionText: {
-    fontSize: 22,
-    lineHeight: 26,
-    fontWeight: '700',
+    fontFamily: fonts.display,
+    fontSize: 26,
+    lineHeight: 30,
+    fontWeight: '600',
     color: colors.green,
   },
   positionLabel: {
-    fontSize: 13,
+    fontSize: 11,
     color: colors.muted,
   },
   resume: {
-    marginTop: 14,
-    padding: 14,
+    marginTop: 18,
+    paddingVertical: 16,
+    paddingHorizontal: 18,
     backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.brass,
+    borderRadius: radius.lg,
   },
   resumeLabel: {
-    fontSize: 14,
+    fontSize: 11,
+    letterSpacing: 2.5,
     fontWeight: '600',
+    textTransform: 'uppercase',
     color: colors.brass,
+    marginBottom: 4,
   },
   resumeCourse: {
-    fontSize: 20,
-    lineHeight: 26,
-    fontWeight: '700',
+    fontFamily: fonts.display,
+    fontSize: 24,
+    lineHeight: 28,
+    fontWeight: '600',
     color: colors.ink,
-    marginTop: 4,
   },
   resumeFoot: {
     flexDirection: 'row',
@@ -382,43 +452,77 @@ const styles = StyleSheet.create({
   },
   resumeProgress: {
     flex: 1,
-    fontSize: 15,
-    color: colors.ink,
+    fontSize: 13,
+    color: colors.muted,
   },
-  empty: {
-    marginTop: 16,
-    padding: 18,
-    alignItems: 'flex-start',
+  loading: {
+    marginTop: 26,
+    fontSize: 13,
+    color: colors.muted,
+    textAlign: 'center',
   },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.ink,
+  offline: {
+    marginTop: 18,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.danger,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 28,
+    paddingRight: 18,
+    gap: 4,
   },
   emptyText: {
-    fontSize: 15,
-    lineHeight: 22,
-    color: colors.muted,
-    marginTop: 4,
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 14,
-  },
-  codeField: {
-    marginTop: 16,
-    minHeight: 56,
+    fontFamily: fonts.display,
     fontSize: 24,
     fontWeight: '600',
-    letterSpacing: 4,
+    color: colors.ink,
+  },
+  emptySubtext: {
+    fontSize: 13,
+    color: colors.muted,
     textAlign: 'center',
+  },
+  linkPrompt: {
+    marginTop: 18,
+    padding: 18,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.brassLight,
+  },
+  linkPromptTitle: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: colors.ink,
+  },
+  linkPromptAction: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.brass,
+    marginTop: 6,
+  },
+  codeField: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.sm,
+    minHeight: 56,
+    marginTop: 16,
+    fontFamily: fonts.display,
+    fontSize: 30,
+    fontWeight: '600',
+    letterSpacing: 6,
+    textAlign: 'center',
+    color: colors.ink,
+    backgroundColor: colors.ground,
+    marginBottom: 12,
   },
   deletedRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    minHeight: 60,
+    minHeight: 64,
     borderBottomWidth: 1,
     borderBottomColor: colors.hairline,
   },

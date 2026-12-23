@@ -1,8 +1,17 @@
-import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, TouchableOpacity, ScrollView, KeyboardAvoidingView, Platform, Image } from 'react-native';
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  View,
+  StyleSheet,
+  TouchableOpacity,
+  TextInput,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+  Animated,
+  Image,
+} from 'react-native';
 import Text from '../components/Text';
-import { Button, ErrorText, Field, FieldLabel, LinkButton } from '../components/ui';
-import { colors, fonts, radius } from '../theme';
+import { colors, fonts, stripes } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
 import { api, NO_CONNECTION } from '../services/api';
 import {
@@ -20,6 +29,92 @@ type Props = {
   invited?: boolean;
 };
 
+// ─── Clean input with animated bottom border ──────────────────────────────────
+type InputProps = {
+  placeholder: string;
+  value: string;
+  onChangeText: (t: string) => void;
+  secureTextEntry?: boolean;
+  keyboardType?: any;
+};
+
+function MinimalInput({ placeholder, value, onChangeText, secureTextEntry, keyboardType }: InputProps) {
+  const [focused, setFocused] = useState(false);
+  const borderAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(borderAnim, {
+      toValue: focused ? 1 : 0,
+      duration: 200,
+      useNativeDriver: false,
+    }).start();
+  }, [focused]);
+
+  const borderColor = borderAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['rgba(255,255,255,0.2)', '#2d9e5f'],
+  });
+
+  return (
+    <View style={inputStyles.wrapper}>
+      <Text style={inputStyles.label}>{placeholder}</Text>
+      <Animated.View style={[inputStyles.inputBox, { borderColor }]}>
+        <TextInput
+          style={[
+            inputStyles.input,
+            Platform.OS === 'web' ? ({
+              outlineStyle: 'none',
+              // Override browser autofill blue — must be a solid colour, not transparent
+              WebkitBoxShadow: '0 0 0 30px #12392a inset',
+              WebkitTextFillColor: '#ffffff',
+              caretColor: '#ffffff',
+            } as any) : {},
+          ]}
+          value={value}
+          onChangeText={onChangeText}
+          secureTextEntry={secureTextEntry}
+          keyboardType={keyboardType}
+          autoCapitalize="none"
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          placeholderTextColor="rgba(255,255,255,0.35)"
+          selectionColor="#2d9e5f"
+        />
+      </Animated.View>
+    </View>
+  );
+}
+
+const inputStyles = StyleSheet.create({
+  wrapper: {
+    marginBottom: 20,
+    position: 'relative',
+  },
+  label: {
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 1.5,
+    color: 'rgba(255,255,255,0.4)',
+    marginBottom: 8,
+    textTransform: 'uppercase' as any,
+  },
+  inputBox: {
+    borderWidth: 1,
+    borderRadius: 8,
+    backgroundColor: '#1e3d28',
+    paddingHorizontal: 14,
+    paddingVertical: 2,
+  },
+  input: {
+    fontSize: 15,
+    fontWeight: '300',
+    color: '#ffffff',
+    backgroundColor: 'transparent',
+    paddingVertical: 12,
+  },
+});
+
+// ─── Main Screen ──────────────────────────────────────────────────────────────
 export default function LoginScreen({ onLogin, invited }: Props) {
   const [isLogin, setIsLogin] = useState(true);
   const [username, setUsername] = useState('');
@@ -55,15 +150,32 @@ export default function LoginScreen({ onLogin, invited }: Props) {
     if (!providers?.google || pendingSocial || googleWidth === 0) return;
     renderGoogleButton('google-signin-button', providers.google.clientId, googleWidth,
       idToken => submitSocial({ provider: 'google', idToken }))
-      .catch(() => setError('Google sign-in is unavailable right now.'));
+      .catch(() => setError('Google sign-in is unavailable right now'));
   }, [providers, pendingSocial, googleWidth]);
+
+  // Staggered entry
+  const titleAnim   = useRef(new Animated.Value(0)).current;
+  const taglineAnim = useRef(new Animated.Value(0)).current;
+  const cardAnim    = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.stagger(120, [
+      Animated.timing(titleAnim,   { toValue: 1, duration: 500, useNativeDriver: true }),
+      Animated.timing(taglineAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
+      Animated.timing(cardAnim,    { toValue: 1, duration: 400, useNativeDriver: true }),
+    ]).start();
+  }, []);
+
+  const titleStyle   = { opacity: titleAnim,   transform: [{ translateY: titleAnim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }] };
+  const taglineStyle = { opacity: taglineAnim, transform: [{ translateY: taglineAnim.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }] };
+  const cardStyle    = { opacity: cardAnim,    transform: [{ translateY: cardAnim.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }] };
 
   const parsedIndex = () => {
     const value = parseFloat(handicapIndex.trim().replace(',', '.'));
     return Number.isNaN(value) ? null : value;
   };
 
-  const submitPassword = async () => {
+  const handleSubmit = async () => {
     setIsLoading(true);
     setError('');
     const result = await api(isLogin ? API_ENDPOINTS.login : API_ENDPOINTS.register, undefined, 'POST',
@@ -119,8 +231,16 @@ export default function LoginScreen({ onLogin, invited }: Props) {
     setError('');
   };
 
-  const startAgain = () => {
+  const cancelSocial = () => {
     setPendingSocial(null);
+    setUsername('');
+    setPassword('');
+    setHandicapIndex('');
+    setError('');
+  };
+
+  const toggleMode = () => {
+    setIsLogin(!isLogin);
     setUsername('');
     setPassword('');
     setHandicapIndex('');
@@ -131,66 +251,107 @@ export default function LoginScreen({ onLogin, invited }: Props) {
   const canCompleteSocial = !!(username.trim() && (accountMode === 'create' || password) && !isLoading);
   const providerName = pendingSocial?.provider === 'google' ? 'Google' : 'Apple';
 
-  const nameField = (label: string) => (
-    <>
-      <FieldLabel>{label}</FieldLabel>
-      <Field value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} maxLength={24} accessibilityLabel={label} />
-    </>
-  );
-  const passwordField = (
-    <>
-      <FieldLabel>Password</FieldLabel>
-      <Field value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" accessibilityLabel="Password" />
-    </>
-  );
-  const handicapField = (
-    <>
-      <FieldLabel>Handicap index (optional)</FieldLabel>
-      <Field value={handicapIndex} onChangeText={setHandicapIndex} keyboardType="decimal-pad" maxLength={5} accessibilityLabel="Handicap index" />
-    </>
-  );
-
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <Text style={styles.wordmark} accessibilityRole="header">Caddie</Text>
-        <Text style={styles.tagline}>Scores and leaderboards for golf trips and tournaments</Text>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Hero */}
+        <View style={styles.hero}>
+          <Animated.Text style={[styles.heroTitle, titleStyle]}>
+            Caddie
+          </Animated.Text>
+          <Animated.Text style={[styles.tagline, taglineStyle]}>
+            ELEVATE YOUR SCORECARD
+          </Animated.Text>
+        </View>
 
-        <View style={styles.card}>
+        {/* Login card */}
+        <Animated.View
+          style={[
+            styles.card,
+            cardStyle,
+            (Platform.OS === 'web' ? {
+              backdropFilter: 'blur(10px)',
+              WebkitBackdropFilter: 'blur(10px)',
+            } : {}) as any,
+          ]}
+        >
           {pendingSocial && !accountMode ? (
             <>
-              <Text style={styles.title}>Have you played on Caddie before?</Text>
-              <Text style={styles.text}>
-                If you had a username and password, link that account to keep its tournaments and scores.
+              <Text style={styles.socialStepTitle}>{providerName} account verified</Text>
+              <Text style={styles.socialStepText}>
+                Have you played on Caddie before with a username and password?
               </Text>
-              <Button label="Link my old account" onPress={() => chooseAccountMode('link')} style={{ marginTop: 18 }} />
-              <Button variant="secondary" label="I'm new to Caddie" onPress={() => chooseAccountMode('create')} style={{ marginTop: 10 }} />
-              <LinkButton label="Cancel" onPress={startAgain} style={{ alignSelf: 'center', marginTop: 6 }} />
+
+              <TouchableOpacity style={[styles.button, { marginBottom: 12 }]} onPress={() => chooseAccountMode('link')} activeOpacity={0.85}>
+                <Text style={styles.buttonText}>Yes, link my old account</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.secondaryButton} onPress={() => chooseAccountMode('create')} activeOpacity={0.85}>
+                <Text style={styles.secondaryButtonText}>No, I'm new to Caddie</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.toggleButton} onPress={cancelSocial}>
+                <Text style={styles.toggleText}>Cancel</Text>
+              </TouchableOpacity>
             </>
           ) : pendingSocial ? (
             <>
-              <Text style={styles.title}>{accountMode === 'create' ? 'Create your account' : 'Link your old account'}</Text>
-              <Text style={styles.text}>
-                {accountMode === 'create'
-                  ? 'Choose the name other players will see.'
-                  : `Enter the username and password you used before. From now on ${providerName} signs you in to that account.`}
+              <Text style={styles.socialStepTitle}>
+                {accountMode === 'create' ? 'Create your account' : 'Link your old account'}
               </Text>
-              {nameField(accountMode === 'create' ? 'Name' : 'Username')}
-              {accountMode === 'link' ? passwordField : handicapField}
-              <ErrorText>{error}</ErrorText>
-              <Button
-                label={isLoading ? 'Please wait...' : accountMode === 'create' ? 'Create account' : 'Link account'}
+              <Text style={styles.socialStepText}>
+                {accountMode === 'create'
+                  ? 'Choose a username for your new Caddie account.'
+                  : `Enter the username and password you used before. Your tournaments and scores stay with it, and from now on ${providerName} signs you in.`}
+              </Text>
+
+              <MinimalInput
+                placeholder="Username"
+                value={username}
+                onChangeText={setUsername}
+              />
+
+              {accountMode === 'link' ? (
+                <MinimalInput
+                  placeholder="Password"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                />
+              ) : (
+                <MinimalInput
+                  placeholder="Handicap Index (optional)"
+                  value={handicapIndex}
+                  onChangeText={setHandicapIndex}
+                  keyboardType="numeric"
+                />
+              )}
+
+              {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+              <TouchableOpacity
+                style={[styles.button, !canCompleteSocial && styles.buttonDisabled]}
                 onPress={completeSocialAccount}
                 disabled={!canCompleteSocial}
-                style={{ marginTop: 18 }}
-              />
-              <LinkButton label="Back" onPress={() => chooseAccountMode(null)} style={{ alignSelf: 'center', marginTop: 6 }} />
+                activeOpacity={0.85}
+              >
+                <Text style={styles.buttonText}>
+                  {isLoading ? 'Elevating your game...' : (accountMode === 'create' ? 'Create Account' : 'Link Account')}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.toggleButton} onPress={() => chooseAccountMode(null)}>
+                <Text style={styles.toggleText}>← Back</Text>
+              </TouchableOpacity>
             </>
           ) : Platform.OS === 'web' ? (
             <>
-              <Text style={styles.title}>Sign in</Text>
-              {invited && <Text style={styles.text}>You'll then go straight to the tournament you were invited to.</Text>}
-              <View style={{ height: 16 }} />
+              <Text style={styles.socialStepText}>{invited ? "Sign in to join the tournament you've been invited to" : 'Sign in with your Google or Apple account'}</Text>
+
               {providers?.google && (
                 <View
                   nativeID="google-signin-button"
@@ -198,33 +359,72 @@ export default function LoginScreen({ onLogin, invited }: Props) {
                   onLayout={e => setGoogleWidth(e.nativeEvent.layout.width)}
                 />
               )}
+
               {providers?.apple && (
-                <TouchableOpacity style={styles.appleButton} onPress={handleAppleSignIn} accessibilityRole="button" activeOpacity={0.85}>
+                <TouchableOpacity style={styles.appleButton} onPress={handleAppleSignIn} activeOpacity={0.85}>
                   <Image source={{ uri: APPLE_LOGO_URI }} style={styles.appleLogo} />
                   <Text style={styles.appleButtonText}>Continue with Apple</Text>
                 </TouchableOpacity>
               )}
-              {(isLoading || (!providers && !error)) && <Text style={styles.text}>{isLoading ? 'Signing in...' : 'Loading...'}</Text>}
-              {providers && !providers.google && !providers.apple && <ErrorText>Sign-in is unavailable right now. Please try again later.</ErrorText>}
-              <ErrorText>{error}</ErrorText>
-              {!providers && !!error && <Button variant="secondary" label="Try again" onPress={loadProviders} style={{ marginTop: 12 }} />}
+
+              {(isLoading || (!providers && !error)) && (
+                <Text style={[styles.toggleText, { textAlign: 'center', marginTop: 14 }]}>{isLoading ? 'Signing in...' : 'Loading...'}</Text>
+              )}
+              {providers && !providers.google && !providers.apple && (
+                <Text style={styles.errorText}>Sign-in is unavailable right now. Please try again later.</Text>
+              )}
+              {!!error && <Text style={[styles.errorText, { marginTop: 14, marginBottom: 0 }]}>{error}</Text>}
+              {!providers && !!error && (
+                <TouchableOpacity style={[styles.secondaryButton, { marginTop: 16, marginBottom: 0 }]} onPress={loadProviders} activeOpacity={0.85}>
+                  <Text style={styles.secondaryButtonText}>Try again</Text>
+                </TouchableOpacity>
+              )}
             </>
           ) : (
-            <>
-              <Text style={styles.title}>{isLogin ? 'Sign in' : 'Create your account'}</Text>
-              {nameField('Username')}
-              {passwordField}
-              {!isLogin && handicapField}
-              <ErrorText>{error}</ErrorText>
-              <Button label={isLoading ? 'Please wait...' : isLogin ? 'Sign in' : 'Create account'} onPress={submitPassword} disabled={!canSubmit} style={{ marginTop: 18 }} />
-              <LinkButton
-                label={isLogin ? 'New here? Create an account' : 'Already have an account? Sign in'}
-                onPress={() => { setIsLogin(!isLogin); startAgain(); }}
-                style={{ alignSelf: 'center', marginTop: 6 }}
-              />
-            </>
+          <>
+          <MinimalInput
+            placeholder="Username"
+            value={username}
+            onChangeText={setUsername}
+          />
+
+          <MinimalInput
+            placeholder="Password"
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+          />
+
+          {!isLogin && (
+            <MinimalInput
+              placeholder="Handicap Index (optional)"
+              value={handicapIndex}
+              onChangeText={setHandicapIndex}
+              keyboardType="numeric"
+            />
           )}
-        </View>
+
+          {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+          <TouchableOpacity
+            style={[styles.button, !canSubmit && styles.buttonDisabled]}
+            onPress={handleSubmit}
+            disabled={!canSubmit}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.buttonText}>
+              {isLoading ? 'Elevating your game...' : (isLogin ? 'Sign In' : 'Create Account')}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.toggleButton} onPress={toggleMode}>
+            <Text style={styles.toggleText}>
+              {isLogin ? "Don't have an account? Sign up" : 'Already have an account? Sign in'}
+            </Text>
+          </TouchableOpacity>
+          </>
+          )}
+        </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -234,67 +434,139 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.green,
+    ...stripes,
   },
+
   scroll: {
     flexGrow: 1,
-    justifyContent: 'center',
-    alignSelf: 'center',
+    paddingHorizontal: 28,
+    paddingTop: 110,
+    paddingBottom: 60,
+    maxWidth: 480,
     width: '100%',
-    maxWidth: 440,
-    paddingHorizontal: 20,
-    paddingVertical: 40,
+    alignSelf: 'center' as any,
   },
-  wordmark: {
-    fontFamily: fonts.title,
-    fontSize: 46,
-    lineHeight: 58,
-    color: colors.onGreen,
+
+  // ── Hero ──
+  hero: {
+    alignItems: 'center',
+    marginBottom: 52,
+  },
+  heroTitle: {
+    fontFamily: fonts.display,
+    fontSize: 64,
+    fontWeight: '600',
+    color: colors.cream,
+    textAlign: 'center',
+    marginBottom: 14,
   },
   tagline: {
-    fontSize: 16,
-    lineHeight: 23,
-    color: colors.onGreenMuted,
-    marginTop: 4,
-    marginBottom: 28,
+    fontFamily: fonts.body,
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.brassLight,
+    letterSpacing: 5,
+    textAlign: 'center',
   },
+
+  // ── Card ──
   card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    padding: 20,
+    backgroundColor: 'rgba(8,30,22,0.72)',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(201,166,107,0.35)',
+    padding: 36,
   },
-  title: {
-    fontSize: 20,
-    lineHeight: 26,
-    fontWeight: '700',
-    color: colors.ink,
+
+  // ── Button ──
+  button: {
+    backgroundColor: colors.cream,
+    paddingVertical: 15,
+    borderRadius: 999,
+    alignItems: 'center',
+    marginTop: 12,
+    marginBottom: 24,
   },
-  text: {
+  buttonDisabled: {
+    opacity: 0.4,
+  },
+  buttonText: {
+    color: colors.green,
     fontSize: 15,
-    lineHeight: 22,
-    color: colors.muted,
-    marginTop: 6,
+    fontWeight: '600',
+    letterSpacing: 0.3,
   },
+
+  // ── Toggle ──
+  toggleButton: {
+    alignItems: 'center',
+  },
+  toggleText: {
+    color: 'rgba(255,255,255,0.3)',
+    fontSize: 13,
+    fontWeight: '400',
+  },
+
+  secondaryButton: {
+    paddingVertical: 15,
+    borderRadius: 999,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    marginBottom: 24,
+  },
+  secondaryButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '500',
+    letterSpacing: 0.5,
+  },
+
+  // ── Social sign-in ──
   googleButton: {
-    minHeight: 44,
+    minHeight: 40,
+    alignItems: 'center',
     marginBottom: 12,
   },
   appleButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    minHeight: 44,
-    borderRadius: radius.sm,
     backgroundColor: '#000000',
+    height: 40,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
   },
   appleLogo: {
-    width: 17,
-    height: 17,
-    marginTop: -2,
+    width: 16,
+    height: 16,
+    marginRight: 8,
   },
   appleButtonText: {
-    fontSize: 15,
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  errorText: {
+    color: '#ff8a80',
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  socialStepTitle: {
+    fontFamily: fonts.display,
+    color: colors.cream,
+    fontSize: 26,
     fontWeight: '600',
-    color: '#FFFFFF',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  socialStepText: {
+    color: 'rgba(255,255,255,0.5)',
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+    marginBottom: 28,
   },
 });

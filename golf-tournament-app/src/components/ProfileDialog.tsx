@@ -5,7 +5,7 @@ import { Button, Dialog, ErrorText, Field, FieldLabel, LinkButton } from './ui';
 import { API_ENDPOINTS } from '../config/api';
 import { api } from '../services/api';
 import { useInstall } from '../services/webApp';
-import { colors } from '../theme';
+import { colors, fonts } from '../theme';
 
 type Props = {
   user: any;
@@ -55,10 +55,16 @@ export default function ProfileDialog({ user, sessionToken, onSaved, onStats, on
       visible
       onClose={onClose}
       title="Your profile"
+      centered
+      top={(
+        <View style={styles.avatar}>
+          <Text style={styles.avatarText}>{(name || '?').charAt(0).toUpperCase()}</Text>
+        </View>
+      )}
       actions={(
         <>
           <Button variant="secondary" label="Close" onPress={onClose} style={{ flex: 1 }} />
-          <Button label={isSaving ? 'Saving...' : 'Save'} onPress={save} disabled={isSaving || !name.trim()} style={{ flex: 1 }} />
+          <Button variant="danger" label="Sign out" onPress={onLogout} style={{ flex: 1 }} />
         </>
       )}
     >
@@ -70,12 +76,12 @@ export default function ProfileDialog({ user, sessionToken, onSaved, onStats, on
         Your starting course handicap on a course you haven't set one for. You can change it on the scorecard.
       </Text>
       <ErrorText>{error}</ErrorText>
+      <Button label={isSaving ? 'Saving...' : 'Save'} onPress={save} disabled={isSaving || !name.trim()} style={{ marginTop: 16 }} />
 
       <View style={styles.links}>
         <LinkButton label="Your stats" onPress={onStats} />
         {canLink && <LinkButton label="Link an old username and password account" onPress={onLinkAccount} />}
         {method === 'prompt' && <LinkButton label="Add Caddie to your home screen" onPress={install} />}
-        <LinkButton label="Sign out" danger onPress={onLogout} />
       </View>
       {method === 'ios' && (
         <Text style={styles.hint}>To keep Caddie on your home screen, tap the browser's Share button, then Add to Home Screen.</Text>
@@ -85,15 +91,31 @@ export default function ProfileDialog({ user, sessionToken, onSaved, onStats, on
 }
 
 const styles = StyleSheet.create({
+  avatar: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.green,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    marginBottom: 10,
+  },
+  avatarText: {
+    fontFamily: fonts.display,
+    color: colors.cream,
+    fontSize: 32,
+    fontWeight: '600',
+  },
   hint: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 12,
+    lineHeight: 17,
     color: colors.muted,
     marginTop: 8,
   },
   links: {
-    alignItems: 'flex-start',
-    marginTop: 14,
+    alignItems: 'center',
+    marginTop: 16,
     paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: colors.hairline,

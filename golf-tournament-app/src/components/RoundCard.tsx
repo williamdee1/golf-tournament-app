@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import Text from './Text';
-import { colors, radius } from '../theme';
+import { colors, fonts, radius } from '../theme';
 import { shortNames } from '../utils/courses';
 import { holeNumberOf, isScored, scoreLook, HoleScores, Hole } from '../utils/scoring';
 
@@ -15,24 +15,31 @@ type Props = {
   onHolePress?: (index: number) => void;
 };
 
-// The whole round at a glance, ruled like a paper scorecard: each nine across the screen (hole, par, then
-// one row per player) with its total, so nothing needs scrolling sideways. Round totals are at the bottom.
+const NAME_WIDTH = 66;
+
+// The whole round at a glance: each nine across the screen (hole, par, then one row per player), with
+// nine-hole and round totals, so nothing needs scrolling sideways
 export default function RoundCard({ holes, rows, currentHoleIndex, onHolePress }: Props) {
   const nines: { label: string; start: number; holes: Hole[] }[] = [];
   for (let start = 0; start < holes.length; start += 9) {
     nines.push({ label: start === 0 ? 'Out' : start === 9 ? 'In' : 'Tot', start, holes: holes.slice(start, start + 9) });
   }
   const sum = (scores: HoleScores | undefined, part: Hole[], start: number) => {
-    const played = part.map((hole, i) => scores?.[holeNumberOf(hole, start + i)]).filter(isScored);
-    return played.length > 0 ? String(played.reduce((total, score) => total + score, 0)) : '';
+    let total = 0;
+    let any = false;
+    part.forEach((hole, i) => {
+      const score = scores?.[holeNumberOf(hole, start + i)];
+      if (isScored(score)) { total += score; any = true; }
+    });
+    return any ? String(total) : '';
   };
   const names = shortNames(rows.map(row => row.name));
   const parSum = (part: Hole[]) => part.reduce((total, hole) => total + (hole.par || 0), 0);
 
   return (
-    <View style={{ gap: 14 }}>
+    <View style={styles.card}>
       {nines.map(nine => (
-        <View key={nine.start} style={styles.card}>
+        <View key={nine.start} style={styles.nine}>
           <View style={[styles.row, styles.headRow]}>
             <Text style={[styles.label, styles.headText]}>Hole</Text>
             {nine.holes.map((hole, i) => {
@@ -46,46 +53,55 @@ export default function RoundCard({ holes, rows, currentHoleIndex, onHolePress }
                   disabled={!onHolePress}
                   accessibilityLabel={`Hole ${holeNumberOf(hole, index)}`}
                 >
-                  <Text style={styles.headText}>{holeNumberOf(hole, index)}</Text>
+                  <Text style={[styles.headText, isCurrent && styles.currentHoleText]}>{holeNumberOf(hole, index)}</Text>
                 </TouchableOpacity>
               );
             })}
-            <View style={[styles.cell, styles.sumCell]}><Text style={styles.headText}>{nine.label}</Text></View>
+            <Text style={[styles.sumCell, styles.headText]}>{nine.label}</Text>
           </View>
           <View style={[styles.row, styles.parRow]}>
             <Text style={[styles.label, styles.parText]}>Par</Text>
             {nine.holes.map((hole, i) => (
-              <View key={i} style={styles.cell}>
+              <View key={i} style={[styles.cell, styles.parCell]}>
                 <Text style={styles.parText}>{hole.par || '-'}</Text>
               </View>
             ))}
-            <View style={[styles.cell, styles.sumCell]}><Text style={styles.parText}>{parSum(nine.holes)}</Text></View>
+            <Text style={[styles.sumCell, styles.parText]}>{parSum(nine.holes)}</Text>
           </View>
           {rows.map((row, rowIndex) => (
-            <View key={row.id} style={[styles.row, rowIndex === rows.length - 1 && { borderBottomWidth: 0 }]}>
+            <View key={row.id} style={styles.row}>
               <Text style={[styles.label, styles.name]} numberOfLines={1}>{names[rowIndex]}</Text>
               {nine.holes.map((hole, i) => {
                 const score = row.scores?.[holeNumberOf(hole, nine.start + i)];
                 const look = isScored(score) && hole.par ? scoreLook(score, hole.par) : null;
                 return (
-                  <View key={i} style={[styles.cell, look?.fill ? { backgroundColor: look.fill } : null]}>
-                    {isScored(score) && <Text style={[styles.score, { color: look?.text || colors.ink }]}>{score}</Text>}
+                  <View key={i} style={styles.cell}>
+                    {isScored(score) ? (
+                      <View style={[styles.scoreBox, look?.fill ? { backgroundColor: look.fill } : null]}>
+                        <Text style={[styles.score, { color: look?.text || colors.ink }]}>{score}</Text>
+                      </View>
+                    ) : (
+                      <Text style={styles.empty}>·</Text>
+                    )}
                   </View>
                 );
               })}
-              <View style={[styles.cell, styles.sumCell]}><Text style={styles.score}>{sum(row.scores, nine.holes, nine.start)}</Text></View>
+              <Text style={[styles.sumCell, styles.sumText]}>{sum(row.scores, nine.holes, nine.start)}</Text>
             </View>
           ))}
         </View>
       ))}
       {holes.length > 9 && (
-        <View style={styles.card}>
-          {rows.map((row, index) => (
-            <View key={row.id} style={[styles.totalRow, index === rows.length - 1 && { borderBottomWidth: 0 }]}>
-              <Text style={styles.totalName} numberOfLines={2}>{row.name}</Text>
-              <Text style={styles.totalValue}>{sum(row.scores, holes, 0) || '-'}</Text>
-            </View>
-          ))}
+        <View style={styles.totals}>
+          {rows.map(row => {
+            const total = sum(row.scores, holes, 0);
+            return (
+              <View key={row.id} style={styles.totalItem}>
+                <Text style={styles.totalName} numberOfLines={1}>{row.name}</Text>
+                <Text style={styles.totalValue}>{total || '-'}</Text>
+              </View>
+            );
+          })}
         </View>
       )}
     </View>
@@ -95,86 +111,116 @@ export default function RoundCard({ holes, rows, currentHoleIndex, onHolePress }
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    overflow: 'hidden',
+    borderRadius: radius.lg,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+  },
+  nine: {
+    paddingVertical: 6,
   },
   row: {
     flexDirection: 'row',
-    alignItems: 'stretch',
-    minHeight: 38,
+    alignItems: 'center',
+    minHeight: 36,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.hairline,
   },
   headRow: {
-    minHeight: 34,
-    backgroundColor: colors.greenSoft,
+    minHeight: 32,
+    borderBottomColor: colors.border,
   },
   parRow: {
     minHeight: 28,
-    backgroundColor: colors.surfaceSunk,
   },
   label: {
-    width: 70,
-    paddingLeft: 7,
-    paddingRight: 3,
-    alignSelf: 'center',
+    width: NAME_WIDTH,
+    paddingRight: 4,
   },
   cell: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderLeftWidth: 1,
-    borderLeftColor: colors.border,
+    textAlign: 'center',
+    minHeight: 32,
   },
   sumCell: {
-    flexGrow: 0,
-    flexShrink: 0,
-    flexBasis: 36,
-    borderLeftColor: colors.borderStrong,
-    backgroundColor: colors.surfaceSunk,
+    width: 34,
+    textAlign: 'center',
   },
   headText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.green,
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.muted,
+    textAlign: 'center',
   },
   currentHole: {
-    borderBottomWidth: 3,
-    borderBottomColor: colors.brass,
+    borderRadius: radius.pill,
+    backgroundColor: colors.green,
+    minHeight: 26,
+    marginHorizontal: 2,
+  },
+  currentHoleText: {
+    color: colors.cream,
+  },
+  parCell: {
+    minHeight: 28,
   },
   parText: {
-    fontSize: 13,
+    fontSize: 12,
     color: colors.muted,
+    textAlign: 'center',
   },
   name: {
-    fontSize: 12.5,
-    lineHeight: 16,
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.ink,
+    textAlign: 'left',
+  },
+  scoreBox: {
+    width: 26,
+    height: 26,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  score: {
+    fontFamily: fonts.display,
+    fontSize: 17,
+    fontWeight: '600',
+  },
+  empty: {
+    color: colors.placeholder,
+    fontSize: 14,
+  },
+  sumText: {
+    fontFamily: fonts.display,
+    fontSize: 17,
     fontWeight: '600',
     color: colors.ink,
   },
-  score: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  totalRow: {
+  totals: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingTop: 10,
+    paddingBottom: 6,
+  },
+  totalItem: {
+    flexGrow: 1,
+    minWidth: 70,
     alignItems: 'center',
-    minHeight: 44,
-    paddingHorizontal: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    paddingVertical: 6,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surfaceSunk,
   },
   totalName: {
-    flex: 1,
-    fontSize: 15,
-    color: colors.ink,
+    fontSize: 12,
+    color: colors.muted,
   },
   totalValue: {
-    fontSize: 20,
-    fontWeight: '700',
+    fontFamily: fonts.display,
+    fontSize: 22,
+    fontWeight: '600',
     color: colors.ink,
   },
 });

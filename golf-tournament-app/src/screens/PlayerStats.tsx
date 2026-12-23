@@ -7,7 +7,7 @@ import { AppNavigation, AppRoute } from '../navigation/types';
 import { api } from '../services/api';
 import { formatToPar } from '../utils/scoring';
 import { plural } from '../utils/courses';
-import { colors, radius } from '../theme';
+import { colors, fonts, radius } from '../theme';
 
 type Props = {
   navigation: AppNavigation;
@@ -41,11 +41,11 @@ export default function PlayerStats({ navigation, route, user, sessionToken }: P
     <View style={styles.section}>
       <SectionHeader title={title} />
       <View style={styles.card}>
-        {holes.map(hole => (
-          <View key={`${hole.courseName}-${hole.number}`} style={styles.row}>
+        {holes.map((hole, i) => (
+          <View key={`${hole.courseName}-${hole.number}`} style={[styles.row, i < holes.length - 1 && styles.divider]}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.name}>Hole {hole.number}, par {hole.par}</Text>
-              <Text style={styles.meta} numberOfLines={1}>{hole.courseName}, played {hole.plays === 1 ? 'once' : `${hole.plays} times`}</Text>
+              <Text style={styles.name}>Hole {hole.number} · Par {hole.par}</Text>
+              <Text style={styles.meta} numberOfLines={1}>{hole.courseName} · played {hole.plays === 1 ? 'once' : `${hole.plays} times`}</Text>
             </View>
             <Text style={styles.value}>{signed(hole.average, hole.plays === 1 ? 0 : 1)}</Text>
           </View>
@@ -71,17 +71,18 @@ export default function PlayerStats({ navigation, route, user, sessionToken }: P
     <View style={styles.container}>
       <ClubHeader
         onBack={() => navigation.goBack()}
-        title={isMe ? 'Your stats' : stats?.player.username || route.params.playerName || 'Player stats'}
+        eyebrow="Player stats"
+        title={isMe ? user?.username || 'Your stats' : stats?.player.username || route.params.playerName || 'Player stats'}
         meta={isMe ? undefined : 'From the tournaments you share'}
       />
-      <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 40 }}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         {!!error && <ErrorBox message={error} onRetry={load} />}
         {!stats && !error && <Text style={styles.note}>Loading...</Text>}
         {!!stats && (
           <>
             <View style={styles.card}>
-              {facts.map(([label, value]) => (
-                <View key={label} style={styles.factRow}>
+              {facts.map(([label, value], i) => (
+                <View key={label} style={[styles.factRow, i < facts.length - 1 && styles.divider]}>
                   <Text style={styles.factLabel}>{label}</Text>
                   <Text style={styles.factValue}>{value}</Text>
                 </View>
@@ -94,11 +95,11 @@ export default function PlayerStats({ navigation, route, user, sessionToken }: P
               <View style={styles.section}>
                 <SectionHeader title="Best rounds" />
                 <View style={styles.card}>
-                  {bests.map(([label, round, value]) => (
-                    <View key={label} style={styles.row}>
+                  {bests.map(([label, round, value], i) => (
+                    <View key={label} style={[styles.row, i < bests.length - 1 && styles.divider]}>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.name}>{label}</Text>
-                        <Text style={styles.meta} numberOfLines={2}>{round.courseName}, {round.tournamentName}</Text>
+                        <Text style={styles.meta} numberOfLines={2}>{round.courseName} · {round.tournamentName}</Text>
                       </View>
                       <Text style={styles.value}>{value}</Text>
                     </View>
@@ -110,11 +111,11 @@ export default function PlayerStats({ navigation, route, user, sessionToken }: P
             {stats.byPar.some((entry: any) => entry.holes > 0) && (
               <View style={styles.section}>
                 <SectionHeader title="Scoring by par" />
-                <View style={[styles.card, { flexDirection: 'row' }]}>
-                  {stats.byPar.map((entry: any, i: number) => (
-                    <View key={entry.par} style={[styles.parCell, i > 0 && styles.parDivider]}>
-                      <Text style={styles.meta}>Par {entry.par}s</Text>
-                      <Text style={styles.parValue}>{entry.average === null ? '–' : entry.average.toFixed(2)}</Text>
+                <View style={styles.tiles}>
+                  {stats.byPar.map((entry: any) => (
+                    <View key={entry.par} style={styles.tile}>
+                      <Text style={styles.tileLabel}>PAR {entry.par}S</Text>
+                      <Text style={styles.tileValue}>{entry.average === null ? '-' : entry.average.toFixed(2)}</Text>
                       <Text style={styles.meta}>{plural(entry.holes, 'hole')}</Text>
                     </View>
                   ))}
@@ -133,14 +134,14 @@ export default function PlayerStats({ navigation, route, user, sessionToken }: P
                   {stats.rounds.map((round: RoundRecord, i: number) => (
                     <TouchableOpacity
                       key={i}
-                      style={styles.row}
+                      style={[styles.row, i < stats.rounds.length - 1 && styles.divider]}
                       onPress={() => navigation.navigate('TournamentDetail', { tournamentId: round.tournamentId, tournamentName: round.tournamentName })}
                       accessibilityRole="button"
                       activeOpacity={0.7}
                     >
                       <View style={{ flex: 1 }}>
                         <Text style={styles.name} numberOfLines={1}>{round.courseName}</Text>
-                        <Text style={styles.meta} numberOfLines={1}>{round.tournamentName}{round.holes < 18 ? `, ${round.holes} holes` : ''}</Text>
+                        <Text style={styles.meta} numberOfLines={1}>{round.tournamentName}{round.holes < 18 ? ` · ${round.holes} holes` : ''}</Text>
                       </View>
                       <View style={{ alignItems: 'flex-end' }}>
                         <Text style={styles.value}>{round.gross} ({formatToPar(round.toPar)})</Text>
@@ -164,79 +165,87 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ground,
   },
   section: {
-    marginTop: 24,
+    marginTop: 26,
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
+    borderRadius: radius.lg,
+    paddingHorizontal: 18,
+  },
+  divider: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.hairline,
   },
   factRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 46,
-    paddingHorizontal: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.hairline,
-    marginBottom: -1,
+    minHeight: 50,
   },
   factLabel: {
     fontSize: 15,
     color: colors.muted,
   },
   factValue: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontFamily: fonts.display,
+    fontSize: 22,
+    fontWeight: '600',
     color: colors.ink,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    minHeight: 58,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.hairline,
-    marginBottom: -1,
+    minHeight: 60,
+    paddingVertical: 10,
   },
   name: {
     fontSize: 15,
-    lineHeight: 20,
     fontWeight: '600',
     color: colors.ink,
   },
   meta: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 12,
     color: colors.muted,
+    marginTop: 2,
   },
   value: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  parCell: {
-    flex: 1,
-    padding: 12,
-  },
-  parDivider: {
-    borderLeftWidth: 1,
-    borderLeftColor: colors.hairline,
-  },
-  parValue: {
+    fontFamily: fonts.display,
     fontSize: 22,
-    fontWeight: '700',
+    fontWeight: '600',
     color: colors.ink,
-    marginVertical: 2,
+  },
+  tiles: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  tile: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  tileValue: {
+    fontFamily: fonts.display,
+    fontSize: 30,
+    fontWeight: '600',
+    color: colors.ink,
+    lineHeight: 34,
+  },
+  tileLabel: {
+    fontSize: 10,
+    letterSpacing: 1.8,
+    fontWeight: '600',
+    color: colors.muted,
+    marginTop: 2,
   },
   note: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 12,
+    lineHeight: 17,
     color: colors.muted,
-    marginTop: 10,
+    marginTop: 8,
+    paddingHorizontal: 6,
   },
 });

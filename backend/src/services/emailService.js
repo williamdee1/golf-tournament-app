@@ -59,21 +59,20 @@ class EmailService {
     const endedOn = new Date(tournament.endedAt || Date.now())
       .toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
-    // The app's colours (golf-tournament-app/src/theme.ts)
-    const th = 'padding: 8px 10px; background: #f6f7f4; border-bottom: 1px solid #d9ded6; color: #59635c; font-size: 12px; font-weight: 600; text-align: center;';
-    const td = 'padding: 9px 10px; border-bottom: 1px solid #e6e9e3; font-size: 14px; text-align: center;';
-    const tdLeft = 'padding: 9px 10px; border-bottom: 1px solid #e6e9e3; font-size: 14px; text-align: left;';
-    const sectionTitle = 'font-size: 17px; font-weight: 700; color: #17201b; margin: 30px 0 10px;';
+    const th = 'padding: 8px 10px; background: #062612; color: #ffffff; font-size: 12px; font-weight: 600; text-align: center;';
+    const td = 'padding: 8px 10px; border-bottom: 1px solid #eeeeee; font-size: 14px; text-align: center;';
+    const tdLeft = 'padding: 8px 10px; border-bottom: 1px solid #eeeeee; font-size: 14px; text-align: left;';
+    const sectionTitle = 'font-size: 11px; font-weight: 700; color: #2d9e5f; letter-spacing: 2px; margin: 28px 0 10px;';
 
     const standingsRows = standings.map(s => `
       <tr>
-        <td style="${td} color: #59635c;">${s.position}</td>
+        <td style="${td} color: #999999;">${s.position}</td>
         <td style="${tdLeft} font-weight: 600;">${escapeHtml(s.username)}</td>
-        <td style="${td} color: #0f3b2c; font-weight: 700;">${s.value !== null
-          ? `${scoring.formatValue(s.value, format)}${format.bestOf && s.roundsCounted < format.bestOf ? ` <span style="color: #59635c; font-weight: 400; font-size: 12px;">(${s.roundsCounted} rd${s.roundsCounted === 1 ? '' : 's'})</span>` : ''}`
+        <td style="${td} color: #064e3b; font-weight: 600;">${s.value !== null
+          ? `${scoring.formatValue(s.value, format)}${format.bestOf && s.roundsCounted < format.bestOf ? ` <span style="color: #999999; font-weight: 400; font-size: 12px;">(${s.roundsCounted} rd${s.roundsCounted === 1 ? '' : 's'})</span>` : ''}`
           : '-'}</td>
         <td style="${td}">${s.totalPoints || '-'}</td>
-        <td style="${td}">${s.birdies}</td>
+        <td style="${td} color: #e64a19;">${s.birdies}</td>
         <td style="${td}">${formatToPar(s.toPar)}</td>
       </tr>`).join('');
 
@@ -82,51 +81,51 @@ class EmailService {
         <td style="${tdLeft} font-weight: 600;">${escapeHtml(s.username)}</td>
         ${s.rounds.map(r => `
         <td style="${td}">${r
-          ? `<strong>${r.points}</strong> pts<br><span style="color: #59635c; font-size: 12px;">${r.gross} (${formatToPar(r.toPar)})${r.complete ? '' : `<br>thru ${r.holesPlayed}`}</span>`
-          : '<span style="color: #8b948d;">-</span>'}</td>`).join('')}
+          ? `<strong>${r.points}</strong> pts<br><span style="color: #999999; font-size: 12px;">${r.gross} (${formatToPar(r.toPar)})${r.complete ? '' : `<br>thru ${r.holesPlayed}`}</span>`
+          : '<span style="color: #cccccc;">-</span>'}</td>`).join('')}
       </tr>`).join('');
 
     const highlights = [
-      winner && `<strong>${winners.length > 1 ? 'Joint winners' : 'Winner'}:</strong> ${escapeHtml(winners.map(s => s.username).join(' & '))}, ${scoring.formatValue(winner.value, format)}${isPoints ? ' pts' : ''} (${format.bestOf ? `average of best ${roundCount(Math.min(format.bestOf, winner.roundsCounted))}` : roundCount(winner.roundsCounted)})`,
-      bestRound && `<strong>Best round:</strong> ${escapeHtml(bestRound.username)}, ${isPoints ? `${bestRound.points} pts` : format.scoring === 'net' ? `net ${formatToPar(bestRound.netToPar)}` : `${bestRound.gross} (${formatToPar(bestRound.toPar)})`} at ${escapeHtml(bestRound.courseName)}`,
-      mostBirdies && `<strong>Most birdies:</strong> ${escapeHtml(mostBirdies.username)} (${mostBirdies.birdies})`,
-      totalEagles > 0 && `<strong>Eagles or better:</strong> ${totalEagles}`
+      winner && `🏆 <strong>${winners.length > 1 ? 'Joint winners' : 'Winner'}:</strong> ${escapeHtml(winners.map(s => s.username).join(' & '))}, ${scoring.formatValue(winner.value, format)}${isPoints ? ' pts' : ''} (${format.bestOf ? `average of best ${roundCount(Math.min(format.bestOf, winner.roundsCounted))}` : roundCount(winner.roundsCounted)})`,
+      bestRound && `⭐ <strong>Best round:</strong> ${escapeHtml(bestRound.username)}, ${isPoints ? `${bestRound.points} pts` : format.scoring === 'net' ? `net ${formatToPar(bestRound.netToPar)}` : `${bestRound.gross} (${formatToPar(bestRound.toPar)})`} at ${escapeHtml(bestRound.courseName)}`,
+      mostBirdies && `🐦 <strong>Most birdies:</strong> ${escapeHtml(mostBirdies.username)} (${mostBirdies.birdies})`,
+      totalEagles > 0 && `🦅 <strong>Eagles or better:</strong> ${totalEagles}`
     ].filter(Boolean);
 
-    const subject = `${tournament.name}: final results`;
+    const subject = `🏆 ${tournament.name} - Final Results`;
     const html = `
       <!DOCTYPE html>
       <html>
-      <body style="margin: 0; padding: 0; background: #f1f3ee; font-family: 'Libre Franklin', 'Helvetica Neue', Arial, sans-serif; color: #17201b;">
+      <body style="margin: 0; padding: 0; background: #f0f3f0; font-family: Arial, sans-serif; color: #1a2e1b;">
         <div style="max-width: 640px; margin: 0 auto; padding: 20px;">
-          <div style="background: #0f3b2c; color: #ffffff; padding: 24px; border-radius: 8px 8px 0 0;">
-            <h1 style="margin: 0 0 8px; font-family: 'Libre Caslon Text', Georgia, serif; font-size: 28px; font-weight: 400;">${escapeHtml(tournament.name)}</h1>
-            <div style="font-size: 14px; color: #cfd9d3;">
-              Final results, ${endedOn}. ${standings.length} players over ${courses.length} course${courses.length === 1 ? '' : 's'}.
+          <div style="background: #062612; color: #ffffff; padding: 24px; border-radius: 6px 6px 0 0;">
+            <div style="font-size: 11px; letter-spacing: 2px; color: rgba(255,255,255,0.6);">FINAL RESULTS</div>
+            <h1 style="margin: 6px 0 8px; font-size: 26px; font-weight: 400;">${escapeHtml(tournament.name)}</h1>
+            <div style="font-size: 13px; color: rgba(255,255,255,0.7);">
+              Ended ${endedOn} · ${standings.length} players · ${courses.length} courses · ID ${escapeHtml(tournament.id)}
             </div>
           </div>
-          <div style="background: #ffffff; padding: 8px 24px 28px; border: 1px solid #d9ded6; border-top: 0; border-radius: 0 0 8px 8px;">
+          <div style="background: #ffffff; padding: 8px 24px 28px; border-radius: 0 0 6px 6px;">
 
             ${highlights.length > 0 ? `
-            <div style="${sectionTitle}">Highlights</div>
+            <div style="${sectionTitle}">HIGHLIGHTS</div>
             ${highlights.map(h => `<p style="margin: 6px 0; font-size: 15px;">${h}</p>`).join('')}
             ` : ''}
 
-            <div style="${sectionTitle}">Final standings</div>
-            <p style="font-size: 13px; color: #59635c; margin: -4px 0 10px;">${escapeHtml(scoring.describeFormat(format))}</p>
+            <div style="${sectionTitle}">FINAL STANDINGS (${escapeHtml(scoring.describeFormat(format).toUpperCase())})</div>
             <table style="width: 100%; border-collapse: collapse;">
               <tr>
                 <th style="${th}">#</th>
                 <th style="${th} text-align: left;">Player</th>
                 <th style="${th}">${escapeHtml(scoring.valueHeading(format))}</th>
-                <th style="${th}">Total pts</th>
+                <th style="${th}">Total Pts</th>
                 <th style="${th}">Birdies</th>
-                <th style="${th}">To par</th>
+                <th style="${th}">To Par</th>
               </tr>
               ${standingsRows}
             </table>
 
-            <div style="${sectionTitle}">Round by round</div>
+            <div style="${sectionTitle}">ROUND BY ROUND</div>
             <div style="overflow-x: auto;">
               <table style="width: 100%; border-collapse: collapse;">
                 <tr>
@@ -136,18 +135,19 @@ class EmailService {
                 ${roundRows}
               </table>
             </div>
-            <p style="font-size: 12px; color: #59635c; margin: 8px 0 0;">Stableford points, with gross score (to par) below. Only finished rounds count towards the standings; unfinished rounds show how many holes were played.</p>
+            <p style="font-size: 12px; color: #999999; margin: 6px 0 0;">Stableford points, with gross score (to par) below. Only finished rounds count towards the standings; unfinished rounds show how many holes were played.</p>
 
-            <div style="${sectionTitle}">Courses</div>
+            <div style="${sectionTitle}">COURSES</div>
             ${courses.map((c, i) => `
             <p style="margin: 6px 0; font-size: 14px;">
-              ${i + 1}. <strong>${escapeHtml(c.name)}</strong><span style="color: #59635c;">, par ${c.totalPar ?? '-'}${c.teeName ? `, ${escapeHtml(c.teeName)} tees` : ''}</span>
+              ${i + 1}. <strong>${escapeHtml(c.name)}</strong>
+              <span style="color: #999999;"> · Par ${c.totalPar ?? '-'}${c.teeName ? ` · ${escapeHtml(c.teeName)} tees` : ''}</span>
             </p>`).join('')}
 
             ${tournamentUrl ? `
             <div style="text-align: center; margin-top: 32px;">
-              <a href="${escapeHtml(tournamentUrl)}" style="background: #0f3b2c; color: #ffffff; padding: 13px 28px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: 600;">View the tournament</a>
-              <p style="font-size: 12px; color: #59635c; word-break: break-all; margin-top: 12px;">${escapeHtml(tournamentUrl)}</p>
+              <a href="${escapeHtml(tournamentUrl)}" style="background: #2d9e5f; color: #ffffff; padding: 13px 28px; text-decoration: none; border-radius: 4px; display: inline-block; font-weight: 600;">View Tournament</a>
+              <p style="font-size: 12px; color: #999999; word-break: break-all; margin-top: 12px;">${escapeHtml(tournamentUrl)}</p>
             </div>
             ` : ''}
           </div>

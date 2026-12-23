@@ -6,7 +6,7 @@ import { API_ENDPOINTS } from '../config/api';
 import { api } from '../services/api';
 import { setTournament } from '../services/tournamentStore';
 import { holeNumberOf } from '../utils/scoring';
-import { colors } from '../theme';
+import { colors, fonts } from '../theme';
 
 type Props = { tournamentId: string; sessionToken: string; course: any; onClose: () => void };
 
@@ -41,7 +41,7 @@ export default function EditHolesDialog({ tournamentId, sessionToken, course, on
       subtitle={course.name}
       actions={(
         <>
-          <Button variant="secondary" label="Cancel" onPress={onClose} style={{ flex: 1 }} />
+          <Button variant="cancel" label="Cancel" onPress={onClose} style={{ flex: 1 }} />
           <Button label={isSaving ? 'Saving...' : 'Save'} onPress={save} disabled={isSaving} style={{ flex: 1 }} />
         </>
       )}
@@ -49,7 +49,7 @@ export default function EditHolesDialog({ tournamentId, sessionToken, course, on
       <View style={[styles.row, { minHeight: 36, marginTop: 8 }]}>
         <Text style={[styles.head, { flex: 1 }]}>Hole</Text>
         <Text style={[styles.head, styles.column]}>Par</Text>
-        <Text style={[styles.head, styles.column]}>Stroke index</Text>
+        <Text style={[styles.head, styles.column]}>SI</Text>
       </View>
       {holes.map((hole, index) => {
         const number = holeNumberOf(hole, index);
@@ -77,26 +77,28 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.hairline,
   },
   head: {
-    fontSize: 13,
+    fontSize: 11,
+    letterSpacing: 1.5,
     fontWeight: '600',
     color: colors.muted,
   },
   column: {
-    width: 88,
+    width: 72,
     textAlign: 'center',
   },
   number: {
     flex: 1,
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.ink,
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.green,
   },
   field: {
     minHeight: 42,
     paddingHorizontal: 4,
   },
   warning: {
-    fontSize: 14,
+    fontSize: 13,
     color: colors.brass,
     marginTop: 12,
   },

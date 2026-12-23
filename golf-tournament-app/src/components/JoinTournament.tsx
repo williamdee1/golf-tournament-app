@@ -5,7 +5,7 @@ import { Button, ClubHeader, ErrorBox, ErrorText } from './ui';
 import { API_ENDPOINTS } from '../config/api';
 import { api } from '../services/api';
 import { plural } from '../utils/courses';
-import { colors, radius } from '../theme';
+import { colors, fonts, radius } from '../theme';
 
 type Props = { tournamentId: string; sessionToken: string; onJoined: () => void; onHome: () => void };
 
@@ -38,8 +38,8 @@ export default function JoinTournament({ tournamentId, sessionToken, onJoined, o
 
   return (
     <View style={{ flex: 1 }}>
-      <ClubHeader large onBack={onHome} title={info?.name || 'Tournament'} meta={info ? `Organised by ${info.createdBy}` : undefined} />
-      <View style={{ padding: 12 }}>
+      <ClubHeader onBack={onHome} eyebrow="Invitation" title={info?.name || 'Tournament'} meta={info ? `Organised by ${info.createdBy}` : undefined} />
+      <View style={{ padding: 16 }}>
         {!!loadError && <ErrorBox message={loadError} onRetry={load} />}
         {info && (
           <View style={styles.card}>
@@ -63,20 +63,19 @@ export default function JoinTournament({ tournamentId, sessionToken, onJoined, o
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 18,
+    borderRadius: radius.lg,
+    padding: 20,
   },
   title: {
-    fontSize: 20,
-    lineHeight: 26,
-    fontWeight: '700',
+    fontFamily: fonts.display,
+    fontSize: 26,
+    lineHeight: 30,
+    fontWeight: '600',
     color: colors.ink,
   },
   text: {
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 14,
+    lineHeight: 20,
     color: colors.muted,
     marginTop: 6,
   },

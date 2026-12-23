@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import Text from '../components/Text';
 import { ClubHeader, Button, ErrorText, Field, FieldLabel } from '../components/ui';
-import { colors } from '../theme';
+import { colors, fonts } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
 import { api } from '../services/api';
 import { AppNavigation } from '../navigation/types';
@@ -35,14 +35,14 @@ export default function CreateTournament({ navigation, sessionToken }: Props) {
 
   return (
     <View style={styles.container}>
-      <ClubHeader onBack={() => navigation.goBack()} title="New tournament" meta="You'll add courses and players next" />
+      <ClubHeader onBack={() => navigation.goBack()} eyebrow="New tournament" title="Set it up" meta="You'll add courses and invite players next" />
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        <FieldLabel>Name</FieldLabel>
-        <Field placeholder="Summer Cup 2027" value={name} onChangeText={setName} maxLength={80} autoFocus accessibilityLabel="Tournament name" />
+        <FieldLabel>Tournament name</FieldLabel>
+        <Field style={styles.name} placeholder="e.g., Summer Golf Challenge 2026" value={name} onChangeText={setName} maxLength={80} autoFocus accessibilityLabel="Tournament name" />
         <FormatPicker value={format} onChange={setFormat} />
-        <Text style={styles.hint}>You can change the scoring later from the tournament page.</Text>
+        <Text style={styles.hint}>You can change this later from the tournament page.</Text>
         <ErrorText>{error}</ErrorText>
-        <Button label={isCreating ? 'Creating...' : 'Create tournament'} onPress={create} disabled={!name.trim() || isCreating} style={{ marginTop: 20 }} />
+        <Button label={isCreating ? 'Creating...' : 'Create tournament'} onPress={create} disabled={!name.trim() || isCreating} style={{ marginTop: 22 }} />
       </ScrollView>
     </View>
   );
@@ -54,13 +54,22 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ground,
   },
   body: {
-    paddingHorizontal: 16,
+    padding: 20,
+    paddingTop: 10,
     paddingBottom: 40,
   },
+  name: {
+    minHeight: 56,
+    paddingHorizontal: 16,
+    fontFamily: fonts.display,
+    fontSize: 24,
+    fontWeight: '600',
+    marginBottom: 20,
+    backgroundColor: colors.surface,
+  },
   hint: {
-    fontSize: 13,
-    lineHeight: 19,
     color: colors.muted,
-    marginTop: 4,
+    fontSize: 13,
+    marginTop: 8,
   },
 });

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import Text from '../components/Text';
-import { ClubHeader, HeaderButton, SectionHeader, Button, Icon, Dialog, ErrorBox, ErrorText, Field } from '../components/ui';
-import { colors, radius } from '../theme';
+import { ClubHeader, SectionHeader, Button, Icon, Dialog, ErrorBox, ErrorText, Field } from '../components/ui';
+import { colors, fonts, radius } from '../theme';
 import { API_ENDPOINTS } from '../config/api';
 import { api } from '../services/api';
 import { plural } from '../utils/courses';
@@ -55,11 +55,10 @@ export default function SeriesScreen({ navigation, route, user, sessionToken }: 
     <View style={styles.container}>
       <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
         <ClubHeader
-          large
           onBack={() => navigation.goBack()}
+          eyebrow="Competition"
           title={data?.seriesName || route.params.seriesName || 'Competition'}
-          meta={data ? `${plural(data.totals.seasons, 'season')}, ${plural(data.totals.rounds, 'round')}, ${plural(data.totals.birdies, 'birdie')}, ${plural(data.totals.eagles, 'eagle')}` : undefined}
-          right={data?.canRename ? <HeaderButton icon="edit-2" label="Rename" onPress={() => { setRenameError(''); setNameDraft(data.seriesName); }} /> : undefined}
+          meta={data ? `${plural(data.totals.seasons, 'season')} · ${plural(data.players.length, 'player')}` : undefined}
         />
 
         <View style={styles.body}>
@@ -68,6 +67,22 @@ export default function SeriesScreen({ navigation, route, user, sessionToken }: 
 
           {data && (
             <>
+              {data.canRename && (
+                <TouchableOpacity style={styles.renameLink} onPress={() => { setRenameError(''); setNameDraft(data.seriesName); }} accessibilityRole="button" accessibilityLabel="Rename the competition">
+                  <Icon name="edit-2" size={14} color={colors.brass} />
+                  <Text style={styles.renameText}>Rename</Text>
+                </TouchableOpacity>
+              )}
+
+              <View style={[styles.tiles, !data.canRename && { marginTop: 18 }]}>
+                {([['SEASONS', data.totals.seasons], ['ROUNDS', data.totals.rounds], ['BIRDIES', data.totals.birdies], ['EAGLES', data.totals.eagles]] as const).map(([label, value]) => (
+                  <View key={label} style={styles.tile}>
+                    <Text style={styles.tileValue}>{value}</Text>
+                    <Text style={styles.tileLabel}>{label}</Text>
+                  </View>
+                ))}
+              </View>
+
               <View style={styles.section}>
                 <SectionHeader title="Seasons" />
                 <View style={styles.card}>
@@ -80,11 +95,16 @@ export default function SeriesScreen({ navigation, route, user, sessionToken }: 
                       activeOpacity={0.7}
                     >
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.seasonName}>{season.name}</Text>
-                        <Text style={styles.seasonLeader}>
-                          {season.leader ? `${season.status === 'completed' ? 'Won by' : 'Led by'} ${season.leader.username}, ${season.leader.value}` : 'No finished rounds yet'}
-                        </Text>
-                        <Text style={styles.meta}>{plural(season.courses, 'course')}, {plural(season.players, 'player')}. {season.format}.</Text>
+                        <View style={styles.seasonTitleRow}>
+                          <Text style={[styles.seasonName, { flexShrink: 1 }]}>{season.name}</Text>
+                          {season.status !== 'completed' && <Text style={styles.liveTag}>IN PROGRESS</Text>}
+                        </View>
+                        <Text style={styles.seasonMeta}>{plural(season.courses, 'course')} · {plural(season.players, 'player')} · {season.format}</Text>
+                        {season.leader ? (
+                          <Text style={styles.seasonWinner}>
+                            {season.status === 'completed' ? 'Winner' : 'Leading'}: <Text style={styles.seasonWinnerName}>{season.leader.username}</Text> · {season.leader.value}
+                          </Text>
+                        ) : <Text style={styles.seasonMeta}>No finished rounds yet</Text>}
                       </View>
                       <Icon name="chevron-right" size={20} color={colors.muted} />
                     </TouchableOpacity>
@@ -95,17 +115,17 @@ export default function SeriesScreen({ navigation, route, user, sessionToken }: 
               <View style={styles.section}>
                 <SectionHeader title="All-time" />
                 <View style={styles.card}>
-                  <View style={[styles.statRow, styles.headRow]}>
+                  <View style={[styles.statRow, styles.statHead]}>
                     <Text style={[styles.headText, { flex: 1 }]}>Player</Text>
-                    <Text style={[styles.headText, styles.number]}>Rounds</Text>
-                    <Text style={[styles.headText, styles.number]}>Birdies</Text>
-                    <Text style={[styles.headText, styles.number]}>Wins</Text>
-                    <Text style={[styles.headText, styles.number]}>Avg pts</Text>
+                    <Text style={[styles.headText, styles.num]}>Avg pts</Text>
+                    <Text style={[styles.headText, styles.num]}>Rounds</Text>
+                    <Text style={[styles.headText, styles.num]}>Birdies</Text>
+                    <Text style={[styles.headText, styles.numNarrow]}>Wins</Text>
                   </View>
                   {data.players.map((player, index) => (
                     <TouchableOpacity
                       key={player.id}
-                      style={[styles.statRow, index < data.players.length - 1 && styles.divider, player.id === user?.id && styles.mine]}
+                      style={[styles.statRow, index < data.players.length - 1 && styles.divider]}
                       onPress={() => navigation.navigate('PlayerStats', { playerId: player.id, playerName: player.username })}
                       accessibilityRole="button"
                       accessibilityLabel={`${player.username}, stats`}
@@ -113,17 +133,17 @@ export default function SeriesScreen({ navigation, route, user, sessionToken }: 
                     >
                       <View style={{ flex: 1 }}>
                         <Text style={styles.playerName} numberOfLines={2}>{player.username}</Text>
-                        <Text style={styles.meta}>{player.bestRound !== null ? `Best round ${player.bestRound}` : plural(player.seasons, 'season')}</Text>
+                        <Text style={styles.playerSub}>{plural(player.seasons, 'season')}{player.bestRound !== null ? ` · best ${player.bestRound}` : ''}</Text>
                       </View>
-                      <Text style={[styles.value, styles.number]}>{player.rounds}</Text>
-                      <Text style={[styles.value, styles.number]}>{player.birdies}{player.eagles > 0 ? '*' : ''}</Text>
-                      <Text style={[styles.value, styles.number]}>{player.wins || '–'}</Text>
-                      <Text style={[styles.average, styles.number]}>{player.avgPoints === null ? '–' : player.avgPoints.toFixed(1)}</Text>
+                      <Text style={[styles.bigNum, styles.num]}>{player.avgPoints === null ? '-' : player.avgPoints.toFixed(1)}</Text>
+                      <Text style={[styles.smallNum, styles.num]}>{player.rounds}</Text>
+                      <Text style={[styles.smallNum, styles.num]}>{player.birdies}{player.eagles > 0 ? '*' : ''}</Text>
+                      <Text style={[styles.smallNum, styles.numNarrow]}>{player.wins || '-'}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
                 <Text style={styles.note}>
-                  Avg pts is the average Stableford score per finished round, whatever each season's scoring. Best round is in Stableford points. Birdies count every hole played, and * is an eagle or better. Wins are from finished seasons, joint wins included. Tap a player for their stats.
+                  Avg pts is the average Stableford score per finished round, across every season whatever its format; "best" is the highest. Birdies count every hole played; * = an eagle or better. Wins are finished seasons only, joint wins included. Tap a player for their stats.
                 </Text>
               </View>
             </>
@@ -156,17 +176,54 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ground,
   },
   body: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
+  },
+  renameLink: {
+    alignSelf: 'flex-end',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 4,
+  },
+  renameText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.brass,
+  },
+  tiles: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  tile: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  tileValue: {
+    fontFamily: fonts.display,
+    fontSize: 30,
+    fontWeight: '600',
+    color: colors.ink,
+    lineHeight: 34,
+  },
+  tileLabel: {
+    fontSize: 10,
+    letterSpacing: 1.8,
+    fontWeight: '600',
+    color: colors.muted,
+    marginTop: 2,
   },
   section: {
-    marginTop: 20,
+    marginTop: 26,
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
+    borderRadius: radius.lg,
+    paddingHorizontal: 16,
   },
   divider: {
     borderBottomWidth: 1,
@@ -176,71 +233,91 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingVertical: 12,
-    paddingLeft: 14,
-    paddingRight: 10,
+    paddingVertical: 14,
+  },
+  seasonTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   seasonName: {
-    fontSize: 17,
-    lineHeight: 22,
+    fontFamily: fonts.display,
+    fontSize: 24,
     fontWeight: '600',
     color: colors.ink,
+    lineHeight: 28,
   },
-  seasonLeader: {
-    fontSize: 15,
-    lineHeight: 21,
-    color: colors.ink,
+  liveTag: {
+    fontSize: 10,
+    letterSpacing: 1.5,
+    fontWeight: '700',
+    color: colors.brass,
   },
-  meta: {
-    fontSize: 13,
-    lineHeight: 18,
+  seasonMeta: {
+    fontSize: 12,
     color: colors.muted,
+    marginTop: 3,
+  },
+  seasonWinner: {
+    fontSize: 13,
+    color: colors.muted,
+    marginTop: 4,
+  },
+  seasonWinnerName: {
+    fontWeight: '600',
+    color: colors.ink,
   },
   statRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 58,
     gap: 4,
-    minHeight: 54,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
   },
-  headRow: {
+  statHead: {
     minHeight: 40,
-    backgroundColor: colors.surfaceSunk,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
-  mine: {
-    backgroundColor: colors.greenSoft,
-  },
   headText: {
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: '600',
     color: colors.muted,
   },
-  number: {
-    width: 52,
-    textAlign: 'right',
+  num: {
+    width: 54,
+    textAlign: 'center',
+  },
+  numNarrow: {
+    width: 40,
+    textAlign: 'center',
   },
   playerName: {
     fontSize: 15,
-    lineHeight: 20,
     fontWeight: '600',
     color: colors.ink,
   },
-  value: {
-    fontSize: 15,
+  playerSub: {
+    fontSize: 11,
+    color: colors.muted,
+    marginTop: 2,
+  },
+  bigNum: {
+    fontFamily: fonts.display,
+    fontSize: 22,
+    fontWeight: '600',
     color: colors.ink,
   },
-  average: {
-    fontSize: 17,
-    fontWeight: '700',
+  smallNum: {
+    fontFamily: fonts.display,
+    fontSize: 19,
+    fontWeight: '600',
     color: colors.ink,
   },
   note: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 12,
     color: colors.muted,
-    marginTop: 10,
+    lineHeight: 17,
+    marginTop: 8,
+    paddingHorizontal: 6,
   },
 });

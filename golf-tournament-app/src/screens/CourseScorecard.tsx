@@ -10,7 +10,7 @@ import { HandicapDialog, QuickScores, ScoreSlot, ScoreStepper } from '../compone
 import { ClubHeader, ErrorBox, Icon, Segment } from '../components/ui';
 import { stablefordPoints, roundStats, formatToPar, holeNumberOf, HoleScores, isScored, strokesReceived } from '../utils/scoring';
 import { plural, teeOf, yardsOf } from '../utils/courses';
-import { colors, radius } from '../theme';
+import { colors, fonts, radius, shadow } from '../theme';
 
 type Props = {
   navigation: AppNavigation;
@@ -65,7 +65,7 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
   const holes: any[] = course.holes || [];
   const tee = teeOf(tournament, course);
   const round = roundStats(holes, scores, handicap);
-  const playerName = isMine ? 'you' : viewingPlayer?.username || 'Player';
+  const playerName = isMine ? 'You' : viewingPlayer?.username || 'Player';
   const target = { tournamentId, courseId: course.id, playerId, sessionToken };
 
   const setScore = (number: number, score: number | null, pickedUp = false) => {
@@ -99,9 +99,9 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
           >
             <Text style={styles.holeNumber}>{number}</Text>
             <View style={{ flex: 1 }}>
-              <Text style={styles.holePar}>Par {hole.par || '–'}{yards ? `, ${yards} yds` : ''}</Text>
+              <Text style={styles.holePar}>Par {hole.par || '–'}{yards ? ` · ${yards} yds` : ''}</Text>
               <Text style={styles.holeMeta}>
-                SI {hole.handicap || '–'}{strokes > 0 ? <Text style={styles.strokes}>{`   ${plural(strokes, 'stroke')}`}</Text> : null}
+                SI {hole.handicap || '–'}{strokes > 0 ? <Text style={styles.strokes}>{` · ${plural(strokes, 'stroke')}`}</Text> : null}
               </Text>
             </View>
           </TouchableOpacity>
@@ -115,29 +115,31 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
     );
   };
 
-  const nines = [{ title: holes.length > 9 ? 'Front nine' : 'Holes', start: 0 }, ...(holes.length > 9 ? [{ title: 'Back nine', start: 9 }] : [])];
+  const nines = [{ title: holes.length > 9 ? 'Front 9' : 'Holes', start: 0 }, ...(holes.length > 9 ? [{ title: 'Back 9', start: 9 }] : [])];
 
   return (
     <View style={styles.container}>
       <SaveStatusBanner />
-      <ClubHeader
-        onBack={() => navigation.goBack()}
-        title={course.name}
-        meta={`${isMine ? 'Your card' : `${viewingPlayer?.username}'s card`}${tee?.name ? `, ${tee.name} tees` : ''}`}
-      />
-      <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 32 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
+        <ClubHeader
+          onBack={() => navigation.goBack()}
+          eyebrow={tournament.name}
+          title={course.name}
+          meta={`${isMine ? 'Your card' : `${viewingPlayer?.username}'s card`}${tee?.name ? ` · ${tee.name} tees` : ''}`}
+        />
         <View style={styles.summary}>
           <View style={styles.summaryItem}>
-            <Text style={styles.summaryLabel}>Score</Text>
-            <Text style={styles.summaryValue}>{round.holesPlayed > 0 ? round.gross : '–'}</Text>
+            <Text style={styles.summaryLabel}>PAR</Text>
+            <Text style={styles.summaryValue}>{course.totalPar}</Text>
           </View>
           <View style={styles.summaryItem}>
-            <Text style={styles.summaryLabel}>To par</Text>
-            <Text style={styles.summaryValue}>{round.holesPlayed > 0 ? formatToPar(round.toPar) : '–'}</Text>
+            <Text style={styles.summaryLabel}>SCORE</Text>
+            <Text style={styles.summaryValue}>{round.holesPlayed > 0 ? round.gross : '-'}</Text>
+            {round.holesPlayed > 0 && <Text style={styles.summaryNote}>{formatToPar(round.toPar)}{round.complete ? '' : ` thru ${round.holesPlayed}`}</Text>}
           </View>
           <View style={styles.summaryItem}>
-            <Text style={styles.summaryLabel}>Points</Text>
-            <Text style={styles.summaryValue}>{round.holesPlayed > 0 ? round.points : '–'}</Text>
+            <Text style={styles.summaryLabel}>POINTS</Text>
+            <Text style={styles.summaryValue}>{round.holesPlayed > 0 ? round.points : '-'}</Text>
           </View>
           <TouchableOpacity
             style={styles.summaryItem}
@@ -146,14 +148,14 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
             accessibilityRole="button"
             accessibilityLabel="Change course handicap"
           >
-            <Text style={styles.summaryLabel}>Handicap</Text>
-            <Text style={[styles.summaryValue, canScore && { textDecorationLine: 'underline' }]}>{handicap ?? (canScore ? 'Set' : '–')}</Text>
+            <Text style={styles.summaryLabel}>HCP</Text>
+            <Text style={[styles.summaryValue, canScore && styles.handicapBox]}>{handicap ?? (canScore ? 'Set' : '-')}</Text>
           </TouchableOpacity>
         </View>
 
         {isMine && (isSubmitted || isEnded) && (
           <View style={styles.locked}>
-            <Icon name="lock" size={16} color={colors.green} />
+            <Icon name="lock" size={18} color={colors.brassLight} />
             <Text style={styles.lockedText}>
               {isEnded ? 'The tournament has finished, so scores are locked.' : "Your group's scorecard has been submitted. Re-open it from the course to change a score."}
             </Text>
@@ -161,14 +163,14 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
         )}
 
         <Segment<CardView>
-          style={{ marginTop: 12 }}
+          style={{ marginHorizontal: 16, marginTop: 14 }}
           options={[{ key: 'detail', label: 'Hole by hole' }, { key: 'simple', label: 'Whole round' }]}
           value={view}
           onChange={next => { setView(next); writeStored(VIEW_KEY, next); }}
         />
 
         {view === 'simple' ? (
-          <View style={{ marginTop: 12 }}>
+          <View style={styles.roundWrap}>
             <RoundCard holes={holes} rows={[{ id: playerId, name: isMine ? 'You' : viewingPlayer?.username || 'Score', scores }]} />
           </View>
         ) : nines.map(nine => {
@@ -179,14 +181,16 @@ export default function CourseScorecard({ navigation, route, user, sessionToken 
               <View style={styles.nineHead}>
                 <Text style={styles.nineTitle}>{nine.title}</Text>
                 <Text style={styles.nineTotal}>
-                  {partScores.holesPlayed > 0 ? `${partScores.gross} (${formatToPar(partScores.toPar)}), ${plural(partScores.points, 'pt')}` : `Par ${part.reduce((sum, hole) => sum + (hole.par || 0), 0)}`}
+                  {partScores.holesPlayed > 0 ? `${partScores.gross} (${formatToPar(partScores.toPar)}) · ${plural(partScores.points, 'pt')}` : `Par ${part.reduce((sum, hole) => sum + (hole.par || 0), 0)}`}
                 </Text>
               </View>
-              {part.map((hole, i) => renderHole(hole, nine.start + i, i === part.length - 1))}
+              <View style={styles.nineCard}>
+                {part.map((hole, i) => renderHole(hole, nine.start + i, i === part.length - 1))}
+              </View>
             </View>
           );
         })}
-        {canScore && view === 'detail' && <Text style={styles.hint}>Tap a hole for quick scores. Hold + to pick up. Points are on the right.</Text>}
+        {canScore && view === 'detail' && <Text style={styles.hint}>Tap a hole for quick scores · hold + to pick up · points on the right</Text>}
       </ScrollView>
 
       {editingHandicap && (
@@ -202,84 +206,115 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ground,
   },
   loading: {
-    marginTop: 24,
-    fontSize: 15,
+    marginTop: 26,
+    fontSize: 13,
     color: colors.muted,
   },
   summary: {
     flexDirection: 'row',
+    marginHorizontal: 16,
+    marginTop: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
     backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: 12,
+    borderRadius: radius.lg,
   },
   summaryItem: {
     flex: 1,
     alignItems: 'center',
   },
   summaryLabel: {
-    fontSize: 13,
+    fontSize: 10,
+    letterSpacing: 1.8,
+    fontWeight: '600',
     color: colors.muted,
+    marginBottom: 4,
   },
   summaryValue: {
-    fontSize: 22,
-    lineHeight: 28,
-    fontWeight: '700',
+    fontFamily: fonts.display,
+    fontSize: 28,
+    fontWeight: '600',
     color: colors.ink,
-    marginTop: 2,
+    lineHeight: 32,
+  },
+  summaryNote: {
+    fontSize: 12,
+    color: colors.muted,
+  },
+  handicapBox: {
+    minWidth: 56,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.sm,
+    backgroundColor: colors.ground,
+    textAlign: 'center',
+    fontSize: 24,
   },
   locked: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginTop: 12,
-    padding: 12,
-    borderRadius: radius.control,
-    backgroundColor: colors.greenSoft,
+    gap: 12,
+    marginHorizontal: 16,
+    marginTop: 14,
+    padding: 14,
+    borderRadius: radius.md,
+    backgroundColor: colors.green,
   },
   lockedText: {
     flex: 1,
-    fontSize: 14,
-    lineHeight: 19,
-    color: colors.ink,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.cream,
+  },
+  roundWrap: {
+    padding: 12,
+    paddingTop: 14,
   },
   nine: {
-    marginTop: 14,
-    backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
+    paddingHorizontal: 16,
+    paddingTop: 18,
   },
   nineHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    minHeight: 42,
-    backgroundColor: colors.surfaceSunk,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    paddingHorizontal: 4,
+    marginBottom: 8,
   },
   nineTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.ink,
+    fontSize: 11,
+    letterSpacing: 2.5,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    color: colors.muted,
   },
   nineTotal: {
-    fontSize: 14,
+    fontSize: 13,
     color: colors.muted,
+  },
+  nineCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    paddingHorizontal: 12,
   },
   hole: {
     paddingVertical: 6,
-    paddingLeft: 14,
-    paddingRight: 10,
     borderBottomWidth: 1,
     borderBottomColor: colors.hairline,
   },
   holeOpen: {
-    backgroundColor: colors.brassSoft,
+    marginVertical: 6,
+    marginHorizontal: -6,
+    paddingHorizontal: 8,
+    borderWidth: 2,
+    borderBottomWidth: 2,
+    borderColor: colors.brass,
+    borderBottomColor: colors.brass,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    ...shadow,
   },
   holeRow: {
     flexDirection: 'row',
@@ -290,39 +325,42 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     minHeight: 48,
   },
   holeNumber: {
     width: 26,
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.ink,
+    fontFamily: fonts.display,
+    fontSize: 24,
+    fontWeight: '600',
+    color: colors.green,
   },
   holePar: {
-    fontSize: 15,
+    fontSize: 14,
+    fontWeight: '600',
     color: colors.ink,
   },
   holeMeta: {
-    fontSize: 13,
+    fontSize: 12,
     color: colors.muted,
-    marginTop: 1,
+    marginTop: 2,
   },
   strokes: {
     fontWeight: '600',
     color: colors.brass,
   },
   points: {
-    width: 24,
+    width: 22,
     textAlign: 'right',
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.ink,
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.brass,
   },
   hint: {
-    fontSize: 13,
+    fontSize: 12,
     color: colors.muted,
     textAlign: 'center',
-    marginTop: 12,
+    marginTop: 14,
   },
 });

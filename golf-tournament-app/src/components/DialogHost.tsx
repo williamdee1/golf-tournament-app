@@ -24,7 +24,7 @@ export default function DialogHost() {
       subtitle={message}
       actions={onConfirm ? (
         <>
-          <Button variant="secondary" label={cancelLabel} onPress={close} style={{ flex: 1 }} />
+          <Button variant="cancel" label={cancelLabel} onPress={close} style={{ flex: 1 }} />
           <Button variant={destructive ? 'danger' : 'primary'} label={confirmLabel || 'OK'} onPress={() => { close(); onConfirm(); }} style={{ flex: 1 }} />
         </>
       ) : (

@@ -3,7 +3,7 @@ import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import Text from '../components/Text';
 import RefreshNote from '../components/RefreshNote';
 import { ClubHeader, ErrorBox } from '../components/ui';
-import { colors, radius } from '../theme';
+import { colors, fonts, radius } from '../theme';
 import { AppNavigation, AppRoute } from '../navigation/types';
 import { useTournament } from '../services/tournamentStore';
 import { roundStats, RoundStats, formatToPar, formatOf, roundValue, higherIsBetter } from '../utils/scoring';
@@ -52,8 +52,8 @@ export default function RoundLeaderboard({ navigation, route, user, sessionToken
 
   return (
     <View style={styles.container}>
-      <ClubHeader onBack={() => navigation.goBack()} title={course?.name || 'Round leaderboard'} meta={tournament ? `Round leaderboard, ${tournament.name}` : undefined} />
-      <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 40 }}>
+      <ClubHeader onBack={() => navigation.goBack()} eyebrow="Round leaderboard" title={course?.name || ''} meta={tournament?.name} />
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         {!course && (tournament || !isLoading) && (
           <ErrorBox message={tournament ? 'This course has been removed from the tournament.' : error?.message || 'Could not load the leaderboard.'} onRetry={tournament ? undefined : refresh} />
         )}
@@ -61,33 +61,33 @@ export default function RoundLeaderboard({ navigation, route, user, sessionToken
         {!!course && (
           <>
             <View style={styles.card}>
-              <View style={[styles.row, styles.headRow]}>
-                <Text style={[styles.headText, styles.position]}>Pos</Text>
-                <Text style={[styles.headText, { flex: 1 }]}>Player</Text>
-                <Text style={[styles.headText, styles.number]}>To par</Text>
-                <Text style={[styles.headText, styles.number]}>Thru</Text>
-                <Text style={[styles.headText, styles.number]}>{isNet ? 'Net' : 'Points'}</Text>
+              <View style={[styles.row, styles.headerRow]}>
+                <Text style={[styles.headerText, styles.position]}>#</Text>
+                <Text style={[styles.headerText, { flex: 1 }]}>Player</Text>
+                <Text style={[styles.headerText, styles.thru]}>Thru</Text>
+                <Text style={[styles.headerText, styles.toPar]}>To Par</Text>
+                <Text style={[styles.headerText, styles.points]}>{isNet ? 'Net' : 'Pts'}</Text>
               </View>
               {started.map(entry => (
                 <TouchableOpacity
                   key={entry.id}
-                  style={[styles.row, entry.id === user?.id && styles.mine]}
+                  style={styles.row}
                   onPress={() => navigation.navigate('CourseScorecard', { tournamentId, courseId: course.id, viewingPlayer: { id: entry.id, username: entry.name } })}
                   accessibilityRole="button"
                   activeOpacity={0.7}
                 >
-                  <Text style={[styles.text, styles.position]}>{positionOf(entry)}</Text>
-                  <Text style={[styles.name, { flex: 1 }]} numberOfLines={2}>{entry.name}</Text>
-                  <Text style={[styles.text, styles.number]}>{formatToPar(entry.round.toPar)}</Text>
-                  <Text style={[styles.text, styles.number, styles.muted]}>{entry.round.complete ? 'F' : entry.round.holesPlayed}</Text>
-                  <Text style={[styles.result, styles.number]}>{isNet ? formatToPar(entry.round.netToPar) : entry.round.points}</Text>
+                  <Text style={[styles.rankText, styles.position]}>{positionOf(entry)}</Text>
+                  <Text style={[styles.playerText, { flex: 1 }]} numberOfLines={2}>{entry.name}</Text>
+                  <Text style={[styles.mutedText, styles.thru]}>{entry.round.complete ? 'F' : entry.round.holesPlayed}</Text>
+                  <Text style={[styles.toParText, styles.toPar]}>{formatToPar(entry.round.toPar)}</Text>
+                  <Text style={[styles.pointsText, styles.points]}>{isNet ? formatToPar(entry.round.netToPar) : entry.round.points}</Text>
                 </TouchableOpacity>
               ))}
               {waiting.map(entry => (
                 <View key={entry.id} style={styles.row}>
-                  <Text style={[styles.text, styles.position, styles.muted]}>–</Text>
-                  <Text style={[styles.name, styles.muted, { flex: 1, fontWeight: '400' }]} numberOfLines={2}>{entry.name}</Text>
-                  <Text style={[styles.text, styles.muted]}>Not started</Text>
+                  <Text style={[styles.rankText, styles.position]}>–</Text>
+                  <Text style={[styles.playerText, { flex: 1 }]} numberOfLines={2}>{entry.name}</Text>
+                  <Text style={styles.mutedText}>Not started</Text>
                 </View>
               ))}
             </View>
@@ -107,62 +107,75 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderBottomWidth: 0,
+    borderRadius: radius.lg,
     overflow: 'hidden',
+  },
+  headerRow: {
+    backgroundColor: colors.surfaceSunk,
+    minHeight: 40,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    minHeight: 52,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    minHeight: 56,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  headRow: {
-    minHeight: 38,
-    backgroundColor: colors.surfaceSunk,
-  },
-  mine: {
-    backgroundColor: colors.greenSoft,
-  },
-  headText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.muted,
+    borderBottomColor: colors.hairline,
   },
   position: {
-    width: 34,
+    width: 32,
   },
-  number: {
-    width: 50,
-    textAlign: 'right',
+  thru: {
+    width: 44,
+    textAlign: 'center',
   },
-  text: {
+  toPar: {
+    width: 60,
+    textAlign: 'center',
+  },
+  points: {
+    width: 52,
+    textAlign: 'center',
+  },
+  headerText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.muted,
+    letterSpacing: 0.6,
+  },
+  rankText: {
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.muted,
+  },
+  playerText: {
     fontSize: 15,
+    fontWeight: '500',
     color: colors.ink,
   },
-  name: {
-    fontSize: 15,
-    lineHeight: 20,
+  mutedText: {
+    fontSize: 13,
+    color: colors.muted,
+  },
+  toParText: {
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.green,
+  },
+  pointsText: {
+    fontFamily: fonts.display,
+    fontSize: 22,
     fontWeight: '600',
     color: colors.ink,
   },
-  result: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  muted: {
-    color: colors.muted,
-  },
   note: {
-    fontSize: 13,
+    fontSize: 12,
+    lineHeight: 17,
     color: colors.muted,
-    marginTop: 10,
+    marginTop: 8,
+    paddingHorizontal: 6,
   },
 });

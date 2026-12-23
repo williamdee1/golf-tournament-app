@@ -1,8 +1,8 @@
 import React from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import Text from './Text';
-import { FieldLabel, Icon, Segment } from './ui';
-import { colors, radius } from '../theme';
+import { Icon } from './ui';
+import { colors, fonts, radius } from '../theme';
 import { SCORING_METHODS, TournamentFormat, explainFormat } from '../utils/scoring';
 
 type Props = {
@@ -19,45 +19,57 @@ export default function FormatPicker({ value, onChange }: Props) {
 
   return (
     <View>
-      <FieldLabel>How each round is scored</FieldLabel>
-      <View style={styles.options}>
-        {SCORING_METHODS.map((method, index) => {
-          const selected = value.scoring === method.key;
-          return (
-            <TouchableOpacity
-              key={method.key}
-              style={[styles.option, index > 0 && styles.optionDivider, selected && styles.optionSelected]}
-              onPress={() => onChange({ ...value, scoring: method.key })}
-              activeOpacity={0.75}
-              accessibilityRole="radio"
-              accessibilityState={{ selected }}
-            >
-              <View style={[styles.radio, selected && styles.radioSelected]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.optionName}>{method.name}</Text>
-                <Text style={styles.optionText}>{method.description}</Text>
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      <Text style={styles.label}>HOW EACH ROUND IS SCORED</Text>
+      {SCORING_METHODS.map(method => {
+        const selected = value.scoring === method.key;
+        return (
+          <TouchableOpacity
+            key={method.key}
+            style={[styles.option, selected && styles.optionSelected]}
+            onPress={() => onChange({ ...value, scoring: method.key })}
+            activeOpacity={0.75}
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+          >
+            <View style={[styles.radio, selected && styles.radioSelected]} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.optionName}>{method.name}</Text>
+              <Text style={styles.optionText}>{method.description}</Text>
+            </View>
+          </TouchableOpacity>
+        );
+      })}
 
-      <FieldLabel>Which rounds count</FieldLabel>
-      <Segment
-        options={[{ key: 'best', label: 'Best rounds only' }, { key: 'every', label: 'Every round' }]}
-        value={bestOf === null ? 'every' : 'best'}
-        onChange={choice => onChange({ ...value, bestOf: choice === 'every' ? null : bestOf ?? 3 })}
-      />
+      <Text style={[styles.label, { marginTop: 18 }]}>WHICH ROUNDS COUNT</Text>
+      <View style={styles.countRow}>
+        <TouchableOpacity
+          style={[styles.countChoice, bestOf === null && styles.countChoiceSelected]}
+          onPress={() => onChange({ ...value, bestOf: null })}
+          accessibilityRole="radio"
+          accessibilityState={{ selected: bestOf === null }}
+        >
+          <Text style={[styles.countText, bestOf === null && styles.countTextSelected]}>Every round</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.countChoice, bestOf !== null && styles.countChoiceSelected]}
+          onPress={() => bestOf === null && onChange({ ...value, bestOf: 3 })}
+          accessibilityRole="radio"
+          accessibilityState={{ selected: bestOf !== null }}
+        >
+          <Text style={[styles.countText, bestOf !== null && styles.countTextSelected]}>Best rounds only</Text>
+        </TouchableOpacity>
+      </View>
       {bestOf !== null && (
         <View style={styles.stepperRow}>
-          <Text style={[styles.stepperLabel, { flex: 1 }]}>Rounds that count for each player</Text>
-          <TouchableOpacity style={[styles.step, bestOf <= 1 && styles.disabled]} onPress={() => setBestOf(bestOf - 1)} disabled={bestOf <= 1} accessibilityRole="button" accessibilityLabel="Fewer rounds">
-            <Icon name="minus" size={18} color={colors.green} />
+          <Text style={styles.stepperLabel}>Each player's best</Text>
+          <TouchableOpacity style={[styles.stepBtn, bestOf <= 1 && styles.disabled]} onPress={() => setBestOf(bestOf - 1)} disabled={bestOf <= 1} accessibilityLabel="Fewer rounds">
+            <Icon name="minus" size={16} color={colors.green} />
           </TouchableOpacity>
           <Text style={styles.stepValue}>{bestOf}</Text>
-          <TouchableOpacity style={[styles.step, bestOf >= MAX_BEST_OF && styles.disabled]} onPress={() => setBestOf(bestOf + 1)} disabled={bestOf >= MAX_BEST_OF} accessibilityRole="button" accessibilityLabel="More rounds">
-            <Icon name="plus" size={18} color={colors.green} />
+          <TouchableOpacity style={[styles.stepBtn, bestOf >= MAX_BEST_OF && styles.disabled]} onPress={() => setBestOf(bestOf + 1)} disabled={bestOf >= MAX_BEST_OF} accessibilityLabel="More rounds">
+            <Icon name="plus" size={16} color={colors.green} />
           </TouchableOpacity>
+          <Text style={styles.stepperLabel}>round{bestOf === 1 ? '' : 's'}</Text>
         </View>
       )}
       <Text style={styles.summary}>{explainFormat(value)}</Text>
@@ -66,24 +78,27 @@ export default function FormatPicker({ value, onChange }: Props) {
 }
 
 const styles = StyleSheet.create({
-  options: {
-    borderRadius: radius.control,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
-    overflow: 'hidden',
+  label: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.muted,
+    letterSpacing: 2.5,
+    marginBottom: 8,
   },
   option: {
     flexDirection: 'row',
     gap: 12,
     padding: 14,
-  },
-  optionDivider: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    marginBottom: 8,
   },
   optionSelected: {
-    backgroundColor: colors.greenSoft,
+    borderColor: colors.green,
+    borderWidth: 2,
+    padding: 13,
   },
   radio: {
     width: 20,
@@ -91,50 +106,75 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1.5,
     borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
-    marginTop: 1,
+    marginTop: 3,
   },
   radioSelected: {
     borderWidth: 6,
     borderColor: colors.green,
   },
   optionName: {
-    fontSize: 16,
-    lineHeight: 21,
+    fontFamily: fonts.display,
+    fontSize: 21,
     fontWeight: '600',
     color: colors.ink,
   },
   optionText: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
     color: colors.muted,
+    lineHeight: 18,
     marginTop: 2,
+  },
+  countRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  countChoice: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+  },
+  countChoiceSelected: {
+    backgroundColor: colors.green,
+    borderColor: colors.green,
+  },
+  countText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.muted,
+  },
+  countTextSelected: {
+    color: colors.cream,
   },
   stepperRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     marginTop: 12,
   },
   stepperLabel: {
     fontSize: 15,
     color: colors.ink,
   },
-  step: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.control,
+  stepBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepValue: {
-    fontSize: 20,
-    fontWeight: '700',
+    fontFamily: fonts.display,
+    fontSize: 26,
+    fontWeight: '600',
     color: colors.ink,
-    minWidth: 28,
+    minWidth: 20,
     textAlign: 'center',
   },
   disabled: {
@@ -142,8 +182,8 @@ const styles = StyleSheet.create({
   },
   summary: {
     fontSize: 13,
-    lineHeight: 19,
     color: colors.muted,
-    marginTop: 12,
+    lineHeight: 18,
+    marginTop: 14,
   },
 });

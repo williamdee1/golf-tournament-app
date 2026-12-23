@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import Text from '../components/Text';
 import { ClubHeader, HeaderButton, SectionHeader, Button, Icon, Dialog, Field, ErrorText, ErrorBox, CheckRow, LinkButton } from '../components/ui';
-import { colors, radius } from '../theme';
+import { colors, fonts, radius, shadow } from '../theme';
 import { AppNavigation, AppRoute } from '../navigation/types';
 import { API_ENDPOINTS } from '../config/api';
 import { api } from '../services/api';
 import { setTournament, useTournament } from '../services/tournamentStore';
 import { showAlert, confirmAction } from '../utils/notify';
-import { playerStandings, formatOf, formatValue, describeFormat, countedText, positionText, isScored, TournamentFormat, PlayerStanding } from '../utils/scoring';
+import { playerStandings, formatOf, formatValue, describeFormat, countedText, leadersOf, positionText, isScored, TournamentFormat, PlayerStanding } from '../utils/scoring';
 import { plural, teeOf } from '../utils/courses';
 import FormatPicker from '../components/FormatPicker';
 import SaveStatusBanner from '../components/SaveStatusBanner';
@@ -70,7 +70,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
     }
     return (
       <View style={styles.container}>
-        <ClubHeader large onBack={() => navigation.goBack()} title={initialName || 'Tournament'} />
+        <ClubHeader onBack={() => navigation.goBack()} eyebrow="Tournament" title={initialName || 'Tournament'} />
         <View style={styles.body}>
           {isLoading ? <Text style={styles.loading}>Loading...</Text> : (
             <ErrorBox
@@ -89,7 +89,10 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
   const isLatestSeason = !!series && series.seasons[series.seasons.length - 1]?.id === tournament.id;
   const format = formatOf(tournament);
   const standings = playerStandings(tournament, courses);
-  const hasRankings = standings.some(standing => standing.position !== null);
+  // Whoever is in front goes on the card at the top (more than one if they're level); the rest are listed under it
+  const leaders = leadersOf(standings);
+  const leader = leaders[0] || null;
+  const chasers = standings.filter(standing => !leaders.includes(standing));
   const scorecards: any[] = tournament.scorecards || [];
   const openScorecards = scorecards.filter(sc => !sc.submitted && courses.some(course => course.id === sc.courseId));
   const removedCourses: any[] = tournament.removedCourses || [];
@@ -226,17 +229,19 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
 
   const standingNote = (standing: PlayerStanding) => {
     if (standing.value !== null) return countedText(standing.roundsCounted, format);
-    return standing.rounds.some(Boolean) ? 'on the course' : 'not started';
+    return standing.rounds.some(Boolean) ? 'in progress' : 'no rounds yet';
   };
+  const leaderLabel = isCompleted ? (leaders.length > 1 ? 'Joint winners' : 'Winner') : leaders.length > 1 ? 'Joint leaders' : 'Leading';
+  const valueLabel = `${format.bestOf ? 'avg ' : ''}${format.scoring === 'stableford' ? 'points' : format.scoring === 'net' ? 'net to par' : 'to par'}`;
 
   const renderCourse = (course: any, index: number) => {
     const expanded = expandedCourseId === course.id;
     const tee = teeOf(tournament, course);
     const cards = scorecards.filter(sc => sc.courseId === course.id);
-    const status = cards.some(sc => !sc.submitted) ? 'in play' : standings.some(standing => standing.rounds[index]?.complete) ? 'played' : '';
+    const status = cards.some(sc => !sc.submitted) ? 'In play' : standings.some(standing => standing.rounds[index]?.complete) ? 'Played' : '';
 
     return (
-      <View key={course.id} style={[styles.rowBorder, index === courses.length - 1 && { borderBottomWidth: 0 }]}>
+      <View key={course.id} style={[styles.courseRow, index < courses.length - 1 && styles.rowDivider]}>
         <TouchableOpacity
           style={styles.courseHead}
           onPress={() => setExpandedCourseId(expanded ? null : course.id)}
@@ -245,36 +250,36 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           accessibilityState={{ expanded }}
           accessibilityLabel={`${course.name}, scorecards`}
         >
-          <Text style={styles.courseNumber}>{index + 1}</Text>
+          <Text style={styles.courseIndex}>{index + 1}</Text>
           <View style={{ flex: 1 }}>
-            <Text style={styles.name}>{course.name}</Text>
-            <Text style={styles.meta}>Par {course.totalPar}{tee?.name ? `, ${tee.name} tees` : ''}{status ? `, ${status}` : ''}</Text>
+            <Text style={styles.courseName}>{course.name}</Text>
+            <Text style={styles.courseMeta}>Par {course.totalPar}{tee?.name ? ` · ${tee.name} tees` : ''}{status ? ` · ${status}` : ''}</Text>
           </View>
           <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color={colors.muted} />
         </TouchableOpacity>
 
         {managing && isCreator && (
-          <View style={styles.courseBody}>
+          <View style={styles.manageArea}>
             {(course.tees || []).length > 1 && (
-              <View style={styles.tees}>
+              <View style={styles.teeRow}>
                 {course.tees.map((option: any, i: number) => {
                   const selected = option === tee;
                   return (
                     <TouchableOpacity
                       key={i}
-                      style={[styles.tee, selected && styles.teeSelected]}
+                      style={[styles.chip, selected && styles.chipSelected]}
                       onPress={() => send(API_ENDPOINTS.setTee(tournament.id, course.id), 'PUT', { selectedTeeIndex: i }, 'Could not change the tees')}
                       accessibilityRole="button"
                       accessibilityState={{ selected }}
                       activeOpacity={0.7}
                     >
-                      <Text style={[styles.teeText, selected && { color: colors.onGreen }]}>{option.name}</Text>
+                      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{option.name}</Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
             )}
-            <View style={styles.manageRow}>
+            <View style={styles.manageButtons}>
               <TouchableOpacity style={[styles.iconButton, index === 0 && styles.disabled]} onPress={() => moveCourse(index, -1)} disabled={index === 0 || isBusy} accessibilityRole="button" accessibilityLabel={`Move ${course.name} up`}>
                 <Icon name="arrow-up" size={18} color={colors.green} />
               </TouchableOpacity>
@@ -291,21 +296,24 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
         {expanded && (
           <View style={styles.courseBody}>
             {cards.map(sc => (
-              <View key={sc.id} style={styles.scorecard}>
-                <TouchableOpacity style={{ flex: 1, paddingVertical: 8 }} onPress={() => openScorecard(sc.id)} accessibilityRole="button" activeOpacity={0.7}>
-                  <Text style={styles.scorecardPlayers}>{Object.values(sc.playerNames).join(', ')}</Text>
-                  <Text style={styles.meta}>{sc.submitted ? 'Submitted' : 'In progress'}</Text>
+              <View key={sc.id} style={styles.scorecardRow}>
+                <TouchableOpacity style={styles.scorecardMain} onPress={() => openScorecard(sc.id)} accessibilityRole="button" activeOpacity={0.7}>
+                  <Icon name={sc.submitted ? 'check-circle' : 'edit-3'} size={16} color={sc.submitted ? colors.green : colors.brass} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.scorecardPlayers} numberOfLines={1}>{Object.values(sc.playerNames).join(', ')}</Text>
+                    <Text style={styles.scorecardMeta}>{sc.submitted ? 'Submitted' : 'In progress'} · by {sc.createdByName}</Text>
+                  </View>
                 </TouchableOpacity>
                 {(sc.createdBy === user?.id || isCreator) && (
-                  <TouchableOpacity style={styles.plainIcon} onPress={() => deleteScorecard(sc)} accessibilityRole="button" accessibilityLabel="Delete scorecard">
+                  <TouchableOpacity style={styles.iconButtonPlain} onPress={() => deleteScorecard(sc)} accessibilityRole="button" accessibilityLabel="Delete scorecard">
                     <Icon name="trash-2" size={17} color={colors.muted} />
                   </TouchableOpacity>
                 )}
               </View>
             ))}
             <View style={styles.courseActions}>
-              {!isCompleted && <Button label="New scorecard" onPress={() => setScorecardCourse(course)} style={{ flex: 1 }} />}
-              <Button variant="secondary" label="My card" onPress={() => navigation.navigate('CourseScorecard', { tournamentId: tournament.id, courseId: course.id })} style={{ flex: 1 }} />
+              {!isCompleted && <Button label="New scorecard" onPress={() => setScorecardCourse(course)} style={styles.courseActionButton} />}
+              <Button variant="secondary" label="My card" onPress={() => navigation.navigate('CourseScorecard', { tournamentId: tournament.id, courseId: course.id })} style={styles.courseActionButton} />
             </View>
           </View>
         )}
@@ -318,90 +326,112 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
       <SaveStatusBanner />
       <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
         <ClubHeader
-          large
           onBack={() => navigation.goBack()}
+          eyebrow={isCompleted ? 'Final results' : 'Tournament'}
           title={tournament.name}
-          meta={`${plural(courses.length, 'course')}, ${plural(tournament.players.length, 'player')}${isCompleted ? ', finished' : `. Code ${tournament.id}`}`}
+          meta={`${plural(courses.length, 'course')} · ${plural(tournament.players.length, 'player')} · Code ${tournament.id}`}
+          overlap={leader ? 56 : 0}
           right={isCompleted ? undefined : <HeaderButton icon="share" label="Invite" onPress={share} />}
         >
-          {/* The competition this season belongs to: tap for its page, hold to rename it (creator) */}
+          {/* This season, then the competition it belongs to: tap for its page, hold to rename it (creator) */}
           {series && series.seasons.length > 1 && (
-            <TouchableOpacity
-              style={styles.seriesButton}
-              onPress={() => navigation.navigate('Series', { tournamentId: tournament.id, seriesName: series.seriesName })}
-              onLongPress={isCreator ? () => navigation.navigate('Series', { tournamentId: tournament.id, seriesName: series.seriesName, rename: true }) : undefined}
-              delayLongPress={500}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityHint={isCreator ? 'Hold to rename' : undefined}
-            >
-              <Text style={styles.seriesText} numberOfLines={1}>{series.seriesName}: {series.seasons.length} seasons</Text>
-              <Icon name="chevron-right" size={18} color={colors.onGreen} />
-            </TouchableOpacity>
+            <View style={styles.seasonRow}>
+              <View style={[styles.seasonChip, styles.seasonChipCurrent]}>
+                <Text style={[styles.seasonChipText, styles.seasonChipTextCurrent]} numberOfLines={1}>{tournament.name}</Text>
+              </View>
+              <TouchableOpacity
+                style={[styles.seasonChip, styles.seriesChip]}
+                onPress={() => navigation.navigate('Series', { tournamentId: tournament.id, seriesName: series.seriesName })}
+                onLongPress={isCreator ? () => navigation.navigate('Series', { tournamentId: tournament.id, seriesName: series.seriesName, rename: true }) : undefined}
+                delayLongPress={500}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`${series.seriesName}: all seasons and stats`}
+                accessibilityHint={isCreator ? 'Hold to rename' : undefined}
+              >
+                <Icon name="award" size={15} color={colors.brassLight} />
+                <Text style={styles.seasonChipText} numberOfLines={1}>{series.seriesName}</Text>
+                <Icon name="chevron-right" size={16} color={colors.cream} />
+              </TouchableOpacity>
+            </View>
           )}
         </ClubHeader>
+
+        {leader && (
+          <View style={styles.leaderCard}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.leaderEyebrow}>{leaderLabel}</Text>
+              <Text style={styles.leaderName} numberOfLines={leaders.length > 1 ? 3 : 1}>{leaders.map(({ player }) => player.username).join(' & ')}</Text>
+              <Text style={styles.leaderMeta}>
+                {format.bestOf ? `Best ${plural(leader.roundsCounted, 'round')}` : plural(leader.roundsCounted, 'round')}{leaders.length === 1 ? ` · ${plural(leader.birdies, 'birdie')}` : ''}
+              </Text>
+            </View>
+            <View style={styles.leaderScoreBlock}>
+              <Text style={styles.leaderScore}>{formatValue(leader.value, format)}</Text>
+              <Text style={styles.leaderScoreLabel}>{valueLabel}</Text>
+            </View>
+          </View>
+        )}
 
         <View style={styles.body}>
           {!!shareMessage && <Text style={styles.shareMessage}>{shareMessage}</Text>}
 
           {/* Straight after creating: the two things to do next */}
           {justCreated && tournament.players.length <= 1 && (
-            <View style={[styles.card, styles.welcome]}>
-              <Text style={styles.welcomeTitle}>Your tournament is ready</Text>
-              <Text style={styles.welcomeText}>Add the courses you'll play, then invite your group. They join from the link, or with the code {tournament.id}.</Text>
-              <Button label="Invite players" icon="share" onPress={share} style={{ marginTop: 14 }} />
-            </View>
-          )}
-
-          {openScorecards.length > 0 && (
-            <View style={styles.section}>
-              <SectionHeader title="In play" />
-              <View style={styles.card}>
-                {openScorecards.map((sc, i) => (
-                  <View key={sc.id} style={[styles.rowBorder, styles.inPlay, i === openScorecards.length - 1 && { borderBottomWidth: 0 }]}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.name}>{sc.courseName}</Text>
-                      <Text style={styles.meta} numberOfLines={2}>{Object.values(sc.playerNames).join(', ')}</Text>
-                    </View>
-                    <Button label={sc.playerIds.includes(user?.id) ? 'Resume' : 'View'} variant={sc.playerIds.includes(user?.id) ? 'primary' : 'secondary'} onPress={() => openScorecard(sc.id)} style={{ minHeight: 44 }} />
-                  </View>
-                ))}
-              </View>
+            <View style={styles.welcomeBox}>
+              <Text style={styles.welcomeTitle}>Tournament created</Text>
+              <Text style={styles.welcomeText}>Add the courses you'll play, then invite your group. They join with the code {tournament.id} or the invite link.</Text>
+              <Button label="Invite players" icon="share" onPress={share} />
             </View>
           )}
 
           <View style={styles.section}>
             <SectionHeader
-              title={isCompleted ? 'Final standings' : 'Standings'}
-              action={courses.length > 0 ? 'Full leaderboard' : undefined}
+              title="Standings"
+              action={courses.length > 0 ? 'Full leaderboard ›' : undefined}
               onAction={() => navigation.navigate('FullLeaderboard', { tournamentId: tournament.id })}
             />
             <View style={styles.card}>
-              {standings.map((standing, i) => {
-                const isFirst = standing.position === 1;
+              {chasers.map((standing, i) => (
+                <View key={standing.player.id} style={[styles.standRow, i < chasers.length - 1 && styles.rowDivider]}>
+                  <Text style={styles.standRank}>{positionText(standing)}</Text>
+                  <Text style={styles.standName} numberOfLines={1}>{standing.player.username}</Text>
+                  <View style={styles.standRight}>
+                    <Text style={styles.standAvg}>{formatValue(standing.value, format)}</Text>
+                    <Text style={styles.standSub}>{standingNote(standing)}</Text>
+                  </View>
+                </View>
+              ))}
+              {chasers.length === 0 && <Text style={styles.cardEmpty}>{leaders.length > 1 ? 'Everyone is level' : 'Only one player so far'}</Text>}
+            </View>
+            <View style={styles.formatRow}>
+              <Text style={styles.formatText}>{describeFormat(format)}{!leader && courses.length > 0 ? '. Rankings start once someone finishes a round.' : ''}</Text>
+              {isCreator && (
+                <TouchableOpacity style={styles.formatChange} onPress={() => { setFormatDraft(format); open('format'); }} accessibilityRole="button" accessibilityLabel="Change how the tournament is scored">
+                  <Text style={styles.formatChangeText}>Change</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            <RefreshNote loadedAt={loadedAt} error={error} live={false} />
+          </View>
+
+          {openScorecards.length > 0 && (
+            <View style={styles.section}>
+              <SectionHeader title="In play" />
+              {openScorecards.map(sc => {
+                const isMine = sc.playerIds.includes(user?.id);
                 return (
-                  <View key={standing.player.id} style={[styles.standing, styles.rowBorder, i === standings.length - 1 && { borderBottomWidth: 0 }, isFirst && styles.standingFirst]}>
-                    <Text style={[styles.position, isFirst && styles.positionFirst]}>{positionText(standing)}</Text>
+                  <View key={sc.id} style={[styles.card, styles.inPlayCard]}>
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.name, isFirst && styles.nameFirst]} numberOfLines={2}>
-                        {standing.player.username}{standing.player.id === user?.id ? <Text style={styles.you}> (you)</Text> : null}
-                      </Text>
-                      {isFirst && isCompleted && <Text style={styles.winner}>{standing.tied ? 'Joint winner' : 'Winner'}</Text>}
+                      <Text style={styles.inPlayCourse}>{sc.courseName}</Text>
+                      <Text style={styles.inPlayPlayers} numberOfLines={2}>{Object.values(sc.playerNames).join(', ')}</Text>
                     </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      {standing.value !== null && <Text style={[styles.result, isFirst && styles.resultFirst]}>{formatValue(standing.value, format)}</Text>}
-                      <Text style={styles.meta}>{standingNote(standing)}</Text>
-                    </View>
+                    <Button label={isMine ? 'Resume' : 'View'} variant={isMine ? 'primary' : 'secondary'} onPress={() => openScorecard(sc.id)} style={styles.resumeButton} />
                   </View>
                 );
               })}
             </View>
-            <View style={styles.formatRow}>
-              <Text style={styles.formatText}>{describeFormat(format)}.{!hasRankings && courses.length > 0 ? ' Positions appear once someone finishes a round.' : ''}</Text>
-              {isCreator && <LinkButton label="Change scoring" onPress={() => { setFormatDraft(format); open('format'); }} />}
-            </View>
-            <RefreshNote loadedAt={loadedAt} error={error} live={false} />
-          </View>
+          )}
 
           <View style={styles.section}>
             <SectionHeader
@@ -409,18 +439,24 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
               action={isCreator && courses.length + removedCourses.length > 0 ? (managing ? 'Done' : 'Manage') : undefined}
               onAction={() => setManaging(on => !on)}
             />
-            <View style={styles.card}>
-              {courses.map(renderCourse)}
-              {courses.length === 0 && <Text style={styles.empty}>No courses yet. Add each course you'll play.</Text>}
-            </View>
-            {!isCompleted && <Button variant={courses.length === 0 ? 'primary' : 'secondary'} icon="plus" label="Add a course" onPress={() => { open('addCourse'); loadSeries(); }} style={{ marginTop: 10 }} />}
+            {courses.length === 0 ? (
+              <View style={[styles.card, styles.emptyState]}>
+                <Icon name="flag" size={28} color={colors.brass} />
+                <Text style={styles.emptyText}>No courses yet</Text>
+                <Text style={styles.emptySubtext}>Add each course you'll play in this tournament</Text>
+                {!isCompleted && <Button label="Add your first course" icon="plus" onPress={() => { open('addCourse'); loadSeries(); }} style={styles.emptyAddButton} />}
+              </View>
+            ) : (
+              <View style={styles.card}>{courses.map(renderCourse)}</View>
+            )}
+            {!isCompleted && courses.length > 0 && <Button variant="quiet" icon="plus" label="Add a course" onPress={() => { open('addCourse'); loadSeries(); }} style={styles.addCourseButton} />}
             {managing && isCreator && removedCourses.length > 0 && (
               <View style={{ marginTop: 16 }}>
-                <Text style={styles.subheading}>Removed courses</Text>
+                <SectionHeader title="Removed courses" />
                 <View style={styles.card}>
                   {removedCourses.map(({ course }, i) => (
-                    <View key={course.id} style={[styles.rowBorder, styles.removed, i === removedCourses.length - 1 && { borderBottomWidth: 0 }]}>
-                      <Text style={[styles.name, { flex: 1 }]}>{course.name}</Text>
+                    <View key={course.id} style={[styles.removedRow, i < removedCourses.length - 1 && styles.rowDivider]}>
+                      <Text style={[styles.courseName, { flex: 1 }]}>{course.name}</Text>
                       <LinkButton label="Restore" onPress={() => send(API_ENDPOINTS.restoreCourse(tournament.id, course.id), 'POST', undefined, 'Could not restore the course')} disabled={isBusy} />
                     </View>
                   ))}
@@ -430,11 +466,11 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           </View>
 
           <View style={styles.actions}>
-            {isCreator && isCompleted && isLatestSeason && <Button label="Renew for next season" onPress={openRenew} />}
+            {isCreator && isCompleted && isLatestSeason && <Button label="Renew for next season" icon="refresh-cw" onPress={openRenew} />}
             {isCreator && !isCompleted && (series?.pastPlayers.length || 0) > 0 && (
-              <Button variant="secondary" label="Add players from previous seasons" onPress={() => open('pastPlayers')} />
+              <Button variant="secondary" label={`Add players from previous seasons (${series?.pastPlayers.length})`} onPress={() => open('pastPlayers')} />
             )}
-            {isCreator && <Button variant="secondary" label={isCompleted ? 'Email results' : 'End tournament'} onPress={() => { setEmailSentTo(''); open('end'); }} />}
+            {isCreator && <Button variant={isCompleted ? 'secondary' : 'danger'} icon={isCompleted ? 'mail' : 'flag'} label={isCompleted ? 'Email results' : 'End tournament'} onPress={() => { setEmailSentTo(''); open('end'); }} />}
             {isCreator && <Button variant="secondary" label="Manage tournament" onPress={() => open('manage')} />}
             {!isCreator && !isCompleted && <LinkButton label="Leave tournament" danger onPress={leave} style={{ alignSelf: 'center' }} />}
           </View>
@@ -448,12 +484,12 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
         subtitle="Only the leaderboards change. Every score already entered stays as it is."
         actions={(
           <>
-            <Button variant="secondary" label="Cancel" onPress={close} style={{ flex: 1 }} />
+            <Button variant="cancel" label="Cancel" onPress={close} style={{ flex: 1 }} />
             <Button label={isBusy ? 'Saving...' : 'Save'} onPress={saveFormat} disabled={isBusy} style={{ flex: 1 }} />
           </>
         )}
       >
-        {formatDraft && <FormatPicker value={formatDraft} onChange={setFormatDraft} />}
+        {formatDraft && <View style={{ marginTop: 18 }}><FormatPicker value={formatDraft} onChange={setFormatDraft} /></View>}
         <ErrorText>{dialogError}</ErrorText>
       </Dialog>
 
@@ -466,7 +502,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
           : `Locks the scores for everyone but you, and emails the final results.${openScorecards.length > 0 ? ` ${plural(openScorecards.length, 'scorecard')} ${openScorecards.length === 1 ? "hasn't" : "haven't"} been submitted yet.` : ''}`}
         actions={emailSentTo ? <Button label="Done" onPress={close} style={{ flex: 1 }} /> : (
           <>
-            <Button variant="secondary" label="Cancel" onPress={close} style={{ flex: 1 }} />
+            <Button variant="cancel" label="Cancel" onPress={close} style={{ flex: 1 }} />
             <Button label={isBusy ? 'Sending...' : isCompleted ? 'Send' : 'End and send'} onPress={endTournament} disabled={!email.trim() || isBusy} style={{ flex: 1 }} />
           </>
         )}
@@ -493,7 +529,7 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
         subtitle={`Starts a new season linked to ${tournament.name}. You can then add its players and courses again.`}
         actions={(
           <>
-            <Button variant="secondary" label="Cancel" onPress={close} style={{ flex: 1 }} />
+            <Button variant="cancel" label="Cancel" onPress={close} style={{ flex: 1 }} />
             <Button label={isBusy ? 'Creating...' : 'Create season'} onPress={renew} disabled={!renewName.trim() || isBusy} style={{ flex: 1 }} />
           </>
         )}
@@ -509,12 +545,13 @@ export default function TournamentDetail({ navigation, route, user, sessionToken
         subtitle="From previous seasons"
         actions={(
           <>
-            <Button variant="secondary" label="Cancel" onPress={close} style={{ flex: 1 }} />
+            <Button variant="cancel" label="Cancel" onPress={close} style={{ flex: 1 }} />
             <Button label={isBusy ? 'Adding...' : `Add ${selectedPastPlayers.length || ''}`.trim()} onPress={addPastPlayers} disabled={selectedPastPlayers.length === 0 || isBusy} style={{ flex: 1 }} />
           </>
         )}
       >
         <LinkButton
+          style={{ alignSelf: 'flex-end' }}
           label={selectedPastPlayers.length === series?.pastPlayers.length ? 'Select none' : 'Select all'}
           onPress={() => setSelectedPastPlayers(selectedPastPlayers.length === series?.pastPlayers.length ? [] : (series?.pastPlayers || []).map(p => p.id))}
         />
@@ -574,250 +611,362 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ground,
   },
   body: {
-    paddingHorizontal: 12,
-  },
-  loading: {
-    marginTop: 24,
-    fontSize: 15,
-    color: colors.muted,
+    paddingHorizontal: 16,
   },
   section: {
-    marginTop: 22,
+    marginTop: 26,
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
+    borderRadius: radius.lg,
+    paddingHorizontal: 18,
   },
-  rowBorder: {
+  rowDivider: {
     borderBottomWidth: 1,
     borderBottomColor: colors.hairline,
   },
   disabled: {
-    opacity: 0.35,
+    opacity: 0.4,
   },
-  name: {
-    fontSize: 16,
-    lineHeight: 21,
-    fontWeight: '600',
-    color: colors.ink,
+  seasonRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 14,
   },
-  meta: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.muted,
+  seasonChip: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.creamBorder,
   },
-  subheading: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: colors.muted,
-    marginBottom: 8,
-  },
-  empty: {
-    padding: 18,
-    fontSize: 15,
-    color: colors.muted,
-  },
-
-  seriesButton: {
+  seriesChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
     gap: 6,
-    minHeight: 40,
-    marginTop: 12,
-    paddingLeft: 12,
-    paddingRight: 8,
-    borderRadius: radius.control,
-    borderWidth: 1,
-    borderColor: colors.onGreenBorder,
-  },
-  seriesText: {
     flexShrink: 1,
-    fontSize: 14,
+  },
+  seasonChipCurrent: {
+    backgroundColor: colors.cream,
+    borderColor: colors.cream,
+  },
+  seasonChipText: {
+    color: colors.cream,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  seasonChipTextCurrent: {
+    color: colors.green,
     fontWeight: '600',
-    color: colors.onGreen,
+  },
+  leaderCard: {
+    marginTop: -56,
+    marginHorizontal: 16,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    paddingVertical: 20,
+    paddingHorizontal: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    ...shadow,
+  },
+  leaderEyebrow: {
+    fontSize: 11,
+    letterSpacing: 2.5,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    color: colors.brass,
+  },
+  leaderName: {
+    fontFamily: fonts.display,
+    fontSize: 32,
+    fontWeight: '600',
+    color: colors.ink,
+    lineHeight: 36,
+    marginTop: 4,
+  },
+  leaderMeta: {
+    fontSize: 13,
+    color: colors.muted,
+    marginTop: 2,
+  },
+  leaderScoreBlock: {
+    alignItems: 'flex-end',
+  },
+  leaderScore: {
+    fontFamily: fonts.display,
+    fontSize: 54,
+    fontWeight: '600',
+    color: colors.green,
+    lineHeight: 58,
+    fontVariant: ['lining-nums', 'tabular-nums'],
+  },
+  leaderScoreLabel: {
+    fontSize: 12,
+    color: colors.muted,
+  },
+  loading: {
+    marginTop: 26,
+    fontSize: 13,
+    color: colors.muted,
   },
   shareMessage: {
     marginTop: 14,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
     color: colors.muted,
+    textAlign: 'center',
   },
-  welcome: {
-    marginTop: 16,
+  welcomeBox: {
+    marginTop: 18,
     padding: 18,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.brassLight,
+    gap: 10,
   },
   welcomeTitle: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontFamily: fonts.display,
+    fontSize: 26,
+    fontWeight: '600',
     color: colors.ink,
   },
   welcomeText: {
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 14,
     color: colors.muted,
-    marginTop: 6,
+    lineHeight: 20,
   },
-
-  // Standings
-  standing: {
+  standRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    minHeight: 56,
-    paddingVertical: 7,
-    paddingHorizontal: 14,
+    gap: 14,
+    minHeight: 58,
   },
-  standingFirst: {
-    minHeight: 72,
+  standRank: {
+    width: 28,
+    fontFamily: fonts.display,
+    fontSize: 22,
+    fontWeight: '600',
+    color: colors.muted,
   },
-  position: {
-    width: 32,
+  standName: {
+    flex: 1,
     fontSize: 16,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  positionFirst: {
-    color: colors.brass,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  nameFirst: {
-    fontSize: 20,
-    lineHeight: 25,
-    fontWeight: '700',
-  },
-  you: {
-    fontWeight: '400',
-    color: colors.muted,
-  },
-  winner: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.brass,
-  },
-  result: {
-    fontSize: 18,
-    lineHeight: 23,
-    fontWeight: '700',
+    fontWeight: '500',
     color: colors.ink,
   },
-  resultFirst: {
-    fontSize: 28,
-    lineHeight: 33,
-    color: colors.green,
+  standRight: {
+    alignItems: 'flex-end',
+  },
+  standAvg: {
+    fontFamily: fonts.display,
+    fontSize: 24,
+    fontWeight: '600',
+    color: colors.ink,
+    fontVariant: ['lining-nums', 'tabular-nums'],
+  },
+  standSub: {
+    fontSize: 11,
+    color: colors.muted,
   },
   formatRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 44,
+    marginTop: 8,
+    paddingHorizontal: 6,
   },
   formatText: {
     flex: 1,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 12,
     color: colors.muted,
+    lineHeight: 17,
   },
-
-  inPlay: {
+  formatChange: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingLeft: 8,
+  },
+  formatChangeText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.brass,
+  },
+  cardEmpty: {
+    paddingVertical: 18,
+    fontSize: 14,
+    color: colors.muted,
+    textAlign: 'center',
+  },
+  inPlayCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
+    gap: 14,
+    paddingVertical: 16,
+    marginBottom: 10,
   },
-
-  // Courses
+  inPlayCourse: {
+    fontFamily: fonts.display,
+    fontSize: 22,
+    fontWeight: '600',
+    color: colors.ink,
+    lineHeight: 26,
+  },
+  inPlayPlayers: {
+    fontSize: 13,
+    color: colors.muted,
+    marginTop: 4,
+  },
+  resumeButton: {
+    minHeight: 44,
+    paddingHorizontal: 20,
+  },
+  courseRow: {
+    paddingVertical: 4,
+  },
   courseHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 14,
     minHeight: 62,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
   },
-  courseNumber: {
-    width: 20,
-    fontSize: 16,
+  courseIndex: {
+    width: 22,
+    fontFamily: fonts.display,
+    fontSize: 20,
     fontWeight: '600',
-    color: colors.muted,
+    color: colors.brass,
   },
-  courseBody: {
-    paddingHorizontal: 14,
-    paddingBottom: 14,
-  },
-  scorecard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: colors.hairline,
-  },
-  scorecardPlayers: {
+  courseName: {
     fontSize: 15,
-    lineHeight: 20,
+    fontWeight: '600',
     color: colors.ink,
   },
-  courseActions: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 8,
+  courseMeta: {
+    fontSize: 12,
+    color: colors.muted,
+    marginTop: 2,
   },
-  tees: {
+  manageArea: {
+    paddingLeft: 36,
+    paddingBottom: 10,
+    gap: 10,
+  },
+  teeRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-    marginBottom: 8,
   },
-  tee: {
-    minHeight: 40,
+  chip: {
+    minHeight: 36,
     justifyContent: 'center',
-    paddingHorizontal: 12,
-    borderRadius: radius.control,
+    paddingHorizontal: 14,
+    borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: colors.borderStrong,
   },
-  teeSelected: {
+  chipSelected: {
     backgroundColor: colors.green,
     borderColor: colors.green,
   },
-  teeText: {
-    fontSize: 14,
-    fontWeight: '600',
+  chipText: {
+    fontSize: 13,
+    fontWeight: '500',
     color: colors.muted,
   },
-  manageRow: {
+  chipTextSelected: {
+    color: colors.cream,
+  },
+  manageButtons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   iconButton: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.control,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.greenSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  plainIcon: {
+  iconButtonPlain: {
     width: 44,
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  removed: {
+  courseBody: {
+    paddingLeft: 36,
+    paddingBottom: 14,
+    gap: 6,
+  },
+  scorecardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceSunk,
+    borderRadius: radius.sm,
+    paddingLeft: 12,
+  },
+  scorecardMain: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     minHeight: 52,
-    paddingHorizontal: 14,
   },
-
+  scorecardPlayers: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: colors.ink,
+  },
+  scorecardMeta: {
+    fontSize: 12,
+    color: colors.muted,
+    marginTop: 1,
+  },
+  courseActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 6,
+  },
+  courseActionButton: {
+    flex: 1,
+    paddingHorizontal: 12,
+  },
+  addCourseButton: {
+    marginTop: 10,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 30,
+    gap: 6,
+  },
+  emptyText: {
+    fontFamily: fonts.display,
+    fontSize: 24,
+    fontWeight: '600',
+    color: colors.ink,
+    marginTop: 6,
+  },
+  emptySubtext: {
+    fontSize: 13,
+    color: colors.muted,
+    textAlign: 'center',
+  },
+  emptyAddButton: {
+    marginTop: 12,
+    alignSelf: 'stretch',
+  },
+  removedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 54,
+  },
   actions: {
     marginTop: 30,
     gap: 10,

@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import Text from '../components/Text';
 import RefreshNote from '../components/RefreshNote';
-import { ClubHeader, ErrorBox, SectionHeader, Segment } from '../components/ui';
-import { colors, radius } from '../theme';
+import { ClubHeader, ErrorBox, Segment } from '../components/ui';
+import { colors, fonts, radius } from '../theme';
 import { AppNavigation, AppRoute } from '../navigation/types';
 import { useTournament } from '../services/tournamentStore';
 import {
@@ -19,10 +19,10 @@ type Props = {
 
 type CourseView = 'stableford' | 'gross' | 'net';
 
-const NAME_WIDTH = 104;
+const NAME_WIDTH = 100;
 const TOTAL_WIDTH = 58;
 const MIN_COURSE_WIDTH = 64;
-const ROW_HEIGHT = 52;
+const ROW_HEIGHT = 54;
 const HEAD_HEIGHT = 74;
 
 export default function FullLeaderboard({ navigation, route, user, sessionToken }: Props) {
@@ -35,8 +35,8 @@ export default function FullLeaderboard({ navigation, route, user, sessionToken 
   if (!tournament) {
     return (
       <View style={styles.container}>
-        <ClubHeader onBack={() => navigation.goBack()} title="Leaderboard" />
-        <View style={{ paddingHorizontal: 12 }}>
+        <ClubHeader onBack={() => navigation.goBack()} eyebrow="Full leaderboard" title={route.params.tournamentName || 'Leaderboard'} />
+        <View style={{ paddingHorizontal: 16 }}>
           {isLoading ? <Text style={styles.note}>Loading...</Text> : <ErrorBox message={error?.message || 'Could not load the leaderboard.'} onRetry={refresh} />}
         </View>
       </View>
@@ -64,60 +64,63 @@ export default function FullLeaderboard({ navigation, route, user, sessionToken 
     courseView === 'stableford'
       ? { cell: round => String(round.points), totalLabel: 'Total', total: st => (st.totalPoints > 0 ? String(st.totalPoints) : '–'), note: 'Stableford points on each course.' }
       : courseView === 'gross'
-      ? { cell: round => String(round.gross), totalLabel: 'Avg to par', total: st => averageToPar(st.rounds, 'toPar'), note: 'Gross score on each course, and the average to par per finished round.' }
-      : { cell: round => formatToPar(round.netToPar), totalLabel: 'Avg net', total: st => averageToPar(st.rounds, 'netToPar'), note: 'Net score to par on each course, and the average per finished round.' };
+      ? { cell: round => String(round.gross), totalLabel: 'Avg', total: st => averageToPar(st.rounds, 'toPar'), note: 'Gross score on each course, and the average to par per finished round.' }
+      : { cell: round => formatToPar(round.netToPar), totalLabel: 'Avg', total: st => averageToPar(st.rounds, 'netToPar'), note: 'Net score to par on each course, and the average per finished round.' };
   // Courses share the space between the names and the total, and only scroll once they'd be too narrow
-  const courseWidth = Math.max(MIN_COURSE_WIDTH, Math.floor((tableWidth - NAME_WIDTH - TOTAL_WIDTH - 2) / Math.max(1, courses.length)));
+  const courseWidth = Math.max(MIN_COURSE_WIDTH, (tableWidth - NAME_WIDTH - TOTAL_WIDTH) / Math.max(1, courses.length));
 
   const openStats = (player: any) => navigation.navigate('PlayerStats', { playerId: player.id, playerName: player.username });
 
   return (
     <View style={styles.container}>
-      <ClubHeader onBack={() => navigation.goBack()} title="Leaderboard" meta={tournament.name} />
-      <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 40 }}>
+      <ClubHeader onBack={() => navigation.goBack()} eyebrow="Full leaderboard" title={tournament.name} />
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+        <Text style={styles.sectionLabel} accessibilityRole="header">Rankings — {describeFormat(format)}</Text>
         <View style={styles.card}>
-          <View style={[styles.row, styles.headRow]}>
-            <Text style={[styles.headText, styles.position]}>Pos</Text>
-            <Text style={[styles.headText, { flex: 1 }]}>Player</Text>
-            <Text style={[styles.headText, styles.number]}>Avg to par</Text>
-            <Text style={[styles.headText, styles.number]}>Birdies</Text>
-            <Text style={[styles.headText, styles.numberWide]}>{valueHeading(format)}</Text>
+          <View style={[styles.row, styles.headerRow]}>
+            <Text style={[styles.headerText, styles.position]}>#</Text>
+            <Text style={[styles.headerText, { flex: 1 }]}>Player</Text>
+            <Text style={[styles.headerText, styles.numberWide]}>{valueHeading(format)}</Text>
+            <Text style={[styles.headerText, styles.number]}>Birdies</Text>
+            <Text style={[styles.headerText, styles.number]}>Avg to par</Text>
           </View>
           {standings.map(standing => (
             <TouchableOpacity
               key={standing.player.id}
-              style={[styles.row, standing.player.id === user?.id && styles.mine]}
+              style={styles.row}
               onPress={() => openStats(standing.player)}
               accessibilityRole="button"
               accessibilityLabel={`${standing.player.username}, stats`}
               activeOpacity={0.7}
             >
-              <Text style={[styles.text, styles.position]}>{positionText(standing)}</Text>
-              <Text style={[styles.name, { flex: 1 }]} numberOfLines={2}>{standing.player.username}</Text>
-              <Text style={[styles.text, styles.number]}>{averageToPar(standing.rounds, 'toPar')}</Text>
-              <Text style={[styles.text, styles.number]}>{standing.birdies}{standing.eagles > 0 ? '*' : ''}</Text>
-              <View style={styles.numberWide}>
-                <Text style={styles.result}>{standing.value === null ? '–' : formatValue(standing.value, format)}</Text>
-                {standing.value !== null && <Text style={styles.small}>{countedText(standing.roundsCounted, format)}</Text>}
+              <Text style={[styles.rankText, styles.position]}>{positionText(standing)}</Text>
+              <Text style={[styles.playerText, { flex: 1 }]} numberOfLines={2}>{standing.player.username}</Text>
+              <View style={[styles.numberWide, { alignItems: 'center' }]}>
+                <Text style={styles.pointsText}>{formatValue(standing.value, format)}</Text>
+                {standing.value !== null && <Text style={styles.thruText}>{countedText(standing.roundsCounted, format)}</Text>}
               </View>
+              <Text style={[styles.birdieText, styles.number]}>{standing.birdies}{standing.eagles > 0 ? '*' : ''}</Text>
+              <Text style={[styles.toParText, styles.number]}>{averageToPar(standing.rounds, 'toPar')}</Text>
             </TouchableOpacity>
           ))}
         </View>
         <Text style={styles.note}>
-          {describeFormat(format)}. {explainFormat(format)} T means tied, and * an eagle or better. Tap a player for their stats.
+          {explainFormat(format)} T = tied, * = an eagle or better. Avg to par is the gross score per finished round. Tap a player for their stats.
         </Text>
         <RefreshNote loadedAt={loadedAt} error={error} live={tournament.status !== 'completed'} />
 
         {courses.length > 0 && (
-          <View style={{ marginTop: 28 }}>
-            <SectionHeader title="By course" />
-            <Segment options={courseViews} value={courseView} onChange={setCourseView} style={{ marginBottom: 10 }} />
+          <View>
+            <View style={styles.perCourseHeader}>
+              <Text style={[styles.sectionLabel, { marginBottom: 0 }]} accessibilityRole="header">Per course</Text>
+              <Segment hug options={courseViews} value={courseView} onChange={setCourseView} />
+            </View>
             {/* Names and totals stay put; the courses between them scroll if there are too many to fit */}
             <View style={[styles.card, { flexDirection: 'row' }]} onLayout={e => setTableWidth(e.nativeEvent.layout.width)}>
               <View style={{ width: NAME_WIDTH }}>
-                <View style={[styles.cell, styles.headCell]}><Text style={styles.headText}>Player</Text></View>
+                <View style={[styles.cell, styles.headCell]}><Text style={styles.headerText}>Player</Text></View>
                 {standings.map(({ player }) => (
-                  <View key={player.id} style={styles.cell}><Text style={styles.name} numberOfLines={2}>{player.username}</Text></View>
+                  <View key={player.id} style={styles.cell}><Text style={styles.playerText} numberOfLines={2}>{player.username}</Text></View>
                 ))}
               </View>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
@@ -141,8 +144,8 @@ export default function FullLeaderboard({ navigation, route, user, sessionToken 
                           accessibilityLabel={`${standing.player.username} at ${courses[i].name}`}
                           activeOpacity={0.7}
                         >
-                          <Text style={[styles.score, !round && { color: colors.placeholder }]}>{round ? table.cell(round) : '–'}</Text>
-                          {!!round && !round.complete && <Text style={styles.small}>thru {round.holesPlayed}</Text>}
+                          <Text style={[styles.courseValue, !!round && styles.clickableText]}>{round ? table.cell(round) : '-'}</Text>
+                          {!!round && !round.complete && <Text style={styles.thruText}>thru {round.holesPlayed}</Text>}
                         </TouchableOpacity>
                       ))}
                     </View>
@@ -150,13 +153,13 @@ export default function FullLeaderboard({ navigation, route, user, sessionToken 
                 </View>
               </ScrollView>
               <View style={styles.totalColumn}>
-                <View style={[styles.cell, styles.headCell, styles.courseCell]}><Text style={[styles.headText, { textAlign: 'center' }]}>{table.totalLabel}</Text></View>
+                <View style={[styles.cell, styles.headCell, styles.courseCell]}><Text style={styles.headerText}>{table.totalLabel}</Text></View>
                 {standings.map(standing => (
-                  <View key={standing.player.id} style={[styles.cell, styles.courseCell]}><Text style={styles.total}>{table.total(standing)}</Text></View>
+                  <View key={standing.player.id} style={[styles.cell, styles.courseCell]}><Text style={styles.pointsText}>{table.total(standing)}</Text></View>
                 ))}
               </View>
             </View>
-            <Text style={styles.note}>{table.note} Tap a score to see the card. Guests are on each round's own leaderboard.</Text>
+            <Text style={styles.note}>{table.note} Tap a score to see that scorecard. Guests only appear on each round's leaderboard.</Text>
           </View>
         )}
       </ScrollView>
@@ -169,81 +172,108 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.ground,
   },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.muted,
+    letterSpacing: 2.5,
+    textTransform: 'uppercase',
+    marginBottom: 8,
+    paddingHorizontal: 6,
+  },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: colors.border,
+    borderRadius: radius.lg,
     overflow: 'hidden',
+    marginBottom: 4,
+  },
+  perCourseHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 24,
+    marginBottom: 10,
+    paddingLeft: 6,
+    gap: 10,
+  },
+  headerRow: {
+    backgroundColor: colors.surfaceSunk,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    minHeight: 54,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    minHeight: ROW_HEIGHT,
+    paddingHorizontal: 14,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  headRow: {
-    minHeight: 40,
-    backgroundColor: colors.surfaceSunk,
-  },
-  mine: {
-    backgroundColor: colors.greenSoft,
-  },
-  headText: {
-    fontSize: 13,
-    lineHeight: 16,
-    fontWeight: '600',
-    color: colors.muted,
+    borderBottomColor: colors.hairline,
   },
   position: {
-    width: 30,
+    width: 34,
   },
   number: {
-    width: 48,
-    textAlign: 'right',
+    width: 52,
+    textAlign: 'center',
   },
   numberWide: {
-    width: 58,
-    textAlign: 'right',
-    alignItems: 'flex-end',
+    width: 72,
+    textAlign: 'center',
   },
-  text: {
+  headerText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.muted,
+    letterSpacing: 0.6,
+  },
+  rankText: {
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.muted,
+  },
+  playerText: {
     fontSize: 15,
+    fontWeight: '500',
     color: colors.ink,
   },
-  name: {
-    fontSize: 15,
-    lineHeight: 19,
+  pointsText: {
+    fontFamily: fonts.display,
+    fontSize: 22,
     fontWeight: '600',
     color: colors.ink,
   },
-  result: {
-    fontSize: 18,
-    fontWeight: '700',
+  birdieText: {
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
+    color: '#A3322A',
+  },
+  toParText: {
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.green,
+  },
+  courseValue: {
+    fontFamily: fonts.display,
+    fontSize: 20,
+    fontWeight: '600',
     color: colors.ink,
   },
-  small: {
-    fontSize: 12,
+  thruText: {
+    fontSize: 11,
     color: colors.muted,
+    marginTop: 1,
   },
-  note: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.muted,
-    marginTop: 10,
+  clickableText: {
+    color: colors.brass,
+    textDecorationLine: 'underline',
   },
   cell: {
     height: ROW_HEIGHT,
     justifyContent: 'center',
-    paddingLeft: 12,
-    paddingRight: 4,
+    paddingHorizontal: 10,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.hairline,
   },
   headCell: {
     height: HEAD_HEIGHT,
@@ -251,28 +281,23 @@ const styles = StyleSheet.create({
   },
   courseCell: {
     alignItems: 'center',
-    paddingLeft: 4,
+    paddingHorizontal: 4,
   },
   courseName: {
-    fontSize: 12,
-    lineHeight: 15,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: '600',
     color: colors.muted,
     textAlign: 'center',
   },
-  score: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.ink,
-  },
   totalColumn: {
     width: TOTAL_WIDTH,
-    borderLeftWidth: 1,
-    borderLeftColor: colors.border,
   },
-  total: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: colors.ink,
+  note: {
+    fontSize: 12,
+    color: colors.muted,
+    lineHeight: 17,
+    marginTop: 8,
+    paddingHorizontal: 6,
   },
 });

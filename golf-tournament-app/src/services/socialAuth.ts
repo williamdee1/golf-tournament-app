@@ -53,7 +53,7 @@ export const renderGoogleButton = async (
   const container = document.getElementById(containerId);
   if (container) {
     google.accounts.id.renderButton(container, {
-      theme: 'outline',
+      theme: 'filled_black',
       size: 'large',
       shape: 'rectangular',
       text: 'continue_with',

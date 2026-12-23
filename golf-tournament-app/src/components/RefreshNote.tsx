@@ -15,9 +15,10 @@ export default function RefreshNote({ loadedAt, error, live }: { loadedAt: numbe
 
 const styles = StyleSheet.create({
   text: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 12,
+    lineHeight: 17,
     color: colors.muted,
-    marginTop: 10,
+    marginTop: 8,
+    paddingHorizontal: 6,
   },
 });

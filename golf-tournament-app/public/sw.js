@@ -1,12 +1,13 @@
 // Lets the app open with no signal: keeps the page, its script, fonts and icons on the device.
 // Tournament data isn't handled here (see src/services/tournamentStore.ts), nor are any requests to the server.
 
-const CACHE = 'caddie-1';
+const CACHE = 'caddie-2';
 const CORE = [
   '/manifest.json',
-  '/fonts/franklin-latin.woff2',
-  '/fonts/franklin-latin-ext.woff2',
-  '/fonts/caslon-latin.woff2',
+  '/fonts/inter-latin.woff2',
+  '/fonts/inter-latin-ext.woff2',
+  '/fonts/cormorant-latin.woff2',
+  '/fonts/cormorant-latin-ext.woff2',
   '/icons/icon-192.png',
 ];
 const NETWORK_WAIT_MS = 3000;

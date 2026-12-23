@@ -1,8 +1,6 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import Text from './Text';
-import { Button } from './ui';
-import { colors } from '../theme';
 import { plural } from '../utils/courses';
 import { useOutbox, retryNow, dismissRejection } from '../services/scoreOutbox';
 
@@ -20,8 +18,10 @@ export default function SaveStatusBanner() {
 
   return (
     <View style={[styles.banner, rejection && styles.bannerError]}>
-      <Text style={[styles.text, rejection && { color: colors.danger }]}>{message}</Text>
-      <Button variant="secondary" label={rejection ? 'OK' : 'Retry'} onPress={rejection ? dismissRejection : retryNow} style={styles.button} />
+      <Text style={styles.text}>{message}</Text>
+      <TouchableOpacity style={[styles.button, rejection && styles.buttonError]} onPress={rejection ? dismissRejection : retryNow} accessibilityRole="button">
+        <Text style={styles.buttonText}>{rejection ? 'OK' : 'Retry'}</Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -31,23 +31,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: colors.brassSoft,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.brassLight,
-    paddingVertical: 8,
+    backgroundColor: '#fff3e0',
+    borderLeftWidth: 4,
+    borderLeftColor: '#ef6c00',
+    paddingVertical: 10,
     paddingHorizontal: 14,
   },
   bannerError: {
-    backgroundColor: colors.dangerSoft,
-    borderBottomColor: colors.danger,
+    backgroundColor: '#ffebee',
+    borderLeftColor: '#c62828',
   },
   text: {
     flex: 1,
     fontSize: 14,
+    color: '#4e342e',
     lineHeight: 19,
-    color: colors.ink,
   },
   button: {
     minHeight: 44,
+    minWidth: 64,
+    paddingHorizontal: 14,
+    borderRadius: 4,
+    backgroundColor: '#ef6c00',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buttonError: {
+    backgroundColor: '#c62828',
+  },
+  buttonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

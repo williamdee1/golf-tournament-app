@@ -11,11 +11,11 @@ import RoundCard from '../components/RoundCard';
 import SideGameView from '../components/SideGameView';
 import GroupEditor, { GroupDraft } from '../components/GroupEditor';
 import { HandicapDialog, QuickScores, ScoreSlot, ScoreStepper } from '../components/ScoreEntry';
-import { Button, ClubHeader, ErrorBox, ErrorText, HeaderButton, Icon, Segment } from '../components/ui';
+import { Button, ClubHeader, ErrorBox, HeaderButton, Icon, Segment } from '../components/ui';
 import { confirmAction, showAlert } from '../utils/notify';
 import { formatOf, formatToPar, holeNumberOf, HoleScores, isScored, roundStats, RoundStats, strokesReceived } from '../utils/scoring';
 import { missingHoles, plural, teeOf, yardsOf } from '../utils/courses';
-import { colors, radius } from '../theme';
+import { colors, fonts, radius, shadow, stripes } from '../theme';
 
 type Props = {
   navigation: AppNavigation;
@@ -26,10 +26,10 @@ type Props = {
 
 type Mode = 'hole' | 'round' | 'sideGame';
 
-// Everyone's scores on a scorecard, by player
 // Width of a hole number in the row at the top, with its gap
-const HOLE_STEP = 42;
+const HOLE_STEP = 46;
 
+// Everyone's scores on a scorecard, by player
 const scoresOn = (tournament: any, scorecard: any): { [playerId: string]: HoleScores } =>
   Object.fromEntries((scorecard?.playerIds || []).map((id: string) => [
     id, (isGuest(id) ? scorecard.guestScores?.[id] : tournament.scores?.[id]?.[scorecard.courseId]) || {},
@@ -71,7 +71,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken =
 
   // Keep the current hole in view in the row of hole numbers
   const holeStrip = useRef<ScrollView>(null);
-  const showCurrentHole = () => holeStrip.current?.scrollTo({ x: Math.max(0, (holeIndex - 3.5) * HOLE_STEP), animated: false });
+  const showCurrentHole = () => holeStrip.current?.scrollTo({ x: Math.max(0, (holeIndex - 3) * HOLE_STEP), animated: false });
   useEffect(showCurrentHole, [holeIndex, mode]);
 
   if (!tournament || !scorecard || !course || holes.length === 0) {
@@ -202,7 +202,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken =
     return null;
   };
 
-  const renderPlayer = (playerId: string, index: number) => {
+  const renderPlayer = (playerId: string) => {
     const name = nameOf(playerId);
     const rawScore = scores[playerId][holeNumber];
     const score = isScored(rawScore) ? rawScore : undefined;
@@ -214,7 +214,7 @@ export default function GroupScorecard({ navigation, route, user, sessionToken =
     const entry = { hole, score, pickedUp, handicap: handicap ?? 0, playerName: name, onPickUp: (value: number) => setScoreAndClose(playerId, value, true) };
 
     return (
-      <View key={playerId} style={[styles.player, index === playerIds.length - 1 && { borderBottomWidth: 0 }, isOpen && styles.playerOpen]}>
+      <View key={playerId} style={[styles.playerRow, isOpen && styles.playerRowActive]}>
         <View style={styles.playerTop}>
           <TouchableOpacity
             style={styles.playerInfo}
@@ -224,21 +224,23 @@ export default function GroupScorecard({ navigation, route, user, sessionToken =
             accessibilityRole="button"
             accessibilityLabel={`${name}, quick scores`}
           >
-            <Text style={styles.playerName} numberOfLines={2}>{name}{isGuest(playerId) ? ' (guest)' : ''}</Text>
+            <Text style={styles.playerName} numberOfLines={1}>{name}{isGuest(playerId) ? ' (guest)' : ''}</Text>
             <Text style={styles.playerMeta} numberOfLines={1}>{runningTotal(roundStats(holes, scores[playerId], handicap))}</Text>
-            {hasUnsaved && <Text style={styles.unsaved}>Not sent yet</Text>}
+            {hasUnsaved && <Text style={styles.unsavedNote}>Not saved yet</Text>}
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.handicap}
-            onPress={() => setHandicapPlayerId(playerId)}
-            disabled={locked}
-            accessibilityRole="button"
-            accessibilityLabel={`Course handicap for ${name}`}
-          >
-            <Text style={[styles.handicapText, !locked && { textDecorationLine: 'underline' }]}>{handicap !== undefined ? `Hcp ${handicap}` : 'Set hcp'}</Text>
+          <View style={styles.hcpBlock}>
+            <TouchableOpacity
+              style={styles.hcpChip}
+              onPress={() => setHandicapPlayerId(playerId)}
+              disabled={locked}
+              accessibilityRole="button"
+              accessibilityLabel={`Course handicap for ${name}`}
+            >
+              <Text style={styles.hcpChipText}>{handicap !== undefined ? `HCP ${handicap}` : 'Set HCP'}</Text>
+            </TouchableOpacity>
             {/* Handicap strokes this player gets on this hole */}
             {strokes > 0 && <Text style={styles.strokes}>{plural(strokes, 'stroke')}</Text>}
-          </TouchableOpacity>
+          </View>
           {locked
             ? <ScoreSlot hole={hole} score={score} pickedUp={pickedUp} />
             : <ScoreStepper {...entry} onChange={value => setScore(playerId, value)} />}
@@ -253,39 +255,65 @@ export default function GroupScorecard({ navigation, route, user, sessionToken =
     { key: 'round', label: 'Whole round' },
     ...(scorecard.sideGame ? [{ key: 'sideGame' as Mode, label: 'Side game' }] : []),
   ];
-  const facts: [string, any][] = [['Par', hole.par || '–'], ['SI', hole.handicap || '–'], ...(yards ? [['Yards', yards] as [string, any]] : [])];
+  const facts: [string, any][] = [['PAR', hole.par || '–'], ...(hole.handicap ? [['SI', hole.handicap] as [string, any]] : []), ...(yards ? [['YDS', yards] as [string, any]] : [])];
+  const holeDone = scoredCount === playerIds.length;
+
+  const submittedBanner = submitted && (
+    <View style={styles.submittedBanner}>
+      <Icon name="check-circle" size={20} color={colors.brassLight} />
+      <View style={{ flex: 1 }}>
+        <Text style={styles.submittedTitle}>Scorecard submitted</Text>
+        <Text style={styles.submittedSub}>Scores are locked.{canEditGroup ? ' Re-open it below to change them.' : ''}</Text>
+      </View>
+    </View>
+  );
 
   return (
     <View style={styles.container}>
       <SaveStatusBanner />
-      <ClubHeader
-        onBack={() => navigation.goBack()}
-        title={course.name}
-        meta={`${tournament.name}${tee?.name ? `, ${tee.name} tees` : ''}`}
-        right={(
-          <HeaderButton
-            icon="bar-chart-2"
-            onPress={() => navigation.navigate('RoundLeaderboard', { tournamentId, courseId: course.id })}
-            accessibilityLabel="Round leaderboard"
-          />
-        )}
-      />
       <ScrollView contentContainerStyle={styles.content}>
+        <View style={[styles.header, stripes]}>
+          <View style={styles.headerTop}>
+            <HeaderButton icon="chevron-left" onPress={() => navigation.goBack()} accessibilityLabel="Back" />
+            <View style={styles.headerCourse}>
+              <Text style={styles.headerCourseName} numberOfLines={1}>{course.name}</Text>
+              <Text style={styles.headerCourseSub} numberOfLines={1}>{tournament.name}{tee?.name ? ` · ${tee.name} tees` : ''}</Text>
+            </View>
+            <HeaderButton
+              icon="bar-chart-2"
+              onPress={() => navigation.navigate('RoundLeaderboard', { tournamentId, courseId: course.id })}
+              accessibilityLabel="Round leaderboard"
+            />
+          </View>
+          <View style={styles.holeHero}>
+            {mode === 'hole' ? (
+              <>
+                <View style={styles.holeTitle}>
+                  <Text style={styles.holeBig} accessibilityRole="header">Hole {holeNumber}</Text>
+                  <Text style={styles.holeOf}>of {holes.length}</Text>
+                </View>
+                <View style={styles.holeFacts}>
+                  {facts.map(([label, value]) => (
+                    <View key={label} style={styles.holeFact}>
+                      <Text style={styles.holeFactLabel}>{label}</Text>
+                      <Text style={styles.holeFactValue}>{value}</Text>
+                    </View>
+                  ))}
+                </View>
+              </>
+            ) : <Text style={styles.holeBig} accessibilityRole="header">{mode === 'round' ? 'Whole round' : 'Side game'}</Text>}
+          </View>
+        </View>
+
         <View style={styles.toolbar}>
           <Segment style={{ flex: 1 }} options={modes} value={mode} onChange={setMode} />
           {canEditGroup && (
-            <TouchableOpacity style={styles.editGroup} onPress={() => setIsEditing(true)} accessibilityRole="button" accessibilityLabel="Edit group and side game" activeOpacity={0.7}>
-              <Icon name="users" size={18} color={colors.green} />
+            <TouchableOpacity style={styles.editGroupBtn} onPress={() => setIsEditing(true)} accessibilityRole="button" accessibilityLabel="Edit group and side game" activeOpacity={0.7}>
+              <Icon name="users" size={16} color={colors.brass} />
+              <Text style={styles.editGroupText}>Edit</Text>
             </TouchableOpacity>
           )}
         </View>
-
-        {submitted && mode !== 'sideGame' && (
-          <View style={styles.submitted}>
-            <Icon name="lock" size={16} color={colors.green} />
-            <Text style={styles.submittedText}>Submitted. Scores are locked{canEditGroup ? ' until the card is re-opened' : ''}.</Text>
-          </View>
-        )}
 
         {mode === 'hole' && (
           <>
@@ -299,36 +327,27 @@ export default function GroupScorecard({ navigation, route, user, sessionToken =
                     onPress={() => goToHole(i)}
                     accessibilityRole="button"
                     accessibilityLabel={`Hole ${number}${done ? ', scored' : ''}`}
-                    style={[styles.holeTab, done && styles.holeTabDone, i === holeIndex && styles.holeTabCurrent]}
+                    style={[styles.holeDot, done && styles.holeDotDone, i === holeIndex && styles.holeDotCurrent]}
                   >
-                    <Text style={[styles.holeTabText, (done || i === holeIndex) && { color: colors.ink }]}>{number}</Text>
+                    <Text style={[styles.holeDotText, done && i !== holeIndex && styles.holeDotTextDone, i === holeIndex && styles.holeDotTextCurrent]}>{number}</Text>
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
 
-            <View style={styles.card}>
-              <View style={styles.holeHead}>
-                <Text style={styles.holeTitle}>Hole {holeNumber}</Text>
-                <View style={styles.facts}>
-                  {facts.map(([label, value]) => (
-                    <View key={label} style={styles.fact}>
-                      <Text style={styles.factLabel}>{label}</Text>
-                      <Text style={styles.factValue}>{value}</Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
+            {submittedBanner}
+            {!locked && !openPlayerId && <Text style={styles.tapHint}>Tap a name for quick scores · hold + to pick up</Text>}
+            <View style={styles.players}>
               {playerIds.map(renderPlayer)}
             </View>
-            {!locked && !openPlayerId && <Text style={styles.hint}>Tap a name for quick scores. Hold + to pick up.</Text>}
           </>
         )}
 
         {mode === 'round' && (
-          <View style={{ padding: 12 }}>
+          <View style={styles.roundWrap}>
+            {submittedBanner}
             <RoundCard holes={holes} rows={playerIds.map(id => ({ id, name: nameOf(id), scores: scores[id] }))} currentHoleIndex={holeIndex} onHolePress={goToHole} />
-            <Text style={styles.hint}>Tap a hole number to go to that hole.</Text>
+            <Text style={styles.roundHint}>Tap a hole number to go to that hole.</Text>
           </View>
         )}
 
@@ -337,11 +356,11 @@ export default function GroupScorecard({ navigation, route, user, sessionToken =
         )}
 
         {mode !== 'sideGame' && canEditGroup && (
-          <View style={styles.submitArea}>
+          <View style={styles.submitSection}>
             {submitted
-              ? <Button variant="secondary" label={isSubmitting ? 'Re-opening...' : 'Re-open scorecard'} onPress={reopen} disabled={isSubmitting} />
+              ? <Button variant="secondary" label={isSubmitting ? 'Re-opening...' : 'Re-open to edit scores'} onPress={reopen} disabled={isSubmitting} />
               : <Button variant="secondary" label={isSubmitting ? 'Checking...' : 'Submit scorecard'} onPress={submit} disabled={isSubmitting} />}
-            <ErrorText>{submitError}</ErrorText>
+            {!!submitError && <Text style={styles.errorNote}>{submitError}</Text>}
           </View>
         )}
       </ScrollView>
@@ -349,13 +368,13 @@ export default function GroupScorecard({ navigation, route, user, sessionToken =
       {/* Hole navigation, kept at the bottom of the screen within thumb reach */}
       {mode === 'hole' && (
         <View style={styles.bottomBar}>
-          <Button variant="secondary" icon="chevron-left" label="Back" onPress={() => goToHole(holeIndex - 1)} disabled={holeIndex === 0} style={styles.navButton} />
+          <Button variant="secondary" label="‹ Prev" onPress={() => goToHole(holeIndex - 1)} disabled={holeIndex === 0} style={styles.navBtn} />
           <Text style={styles.bottomInfo}>{scoredCount} of {playerIds.length} scored</Text>
           <Button
-            label={isLastHole ? 'Last hole' : `Hole ${holeNumberOf(holes[holeIndex + 1], holeIndex + 1)}`}
+            label={isLastHole ? 'Last hole' : `Hole ${holeNumberOf(holes[holeIndex + 1], holeIndex + 1)} ›`}
             onPress={() => goToHole(holeIndex + 1)}
             disabled={isLastHole}
-            style={styles.navButton}
+            style={[styles.navBtn, holeDone && !isLastHole && styles.navBtnReady]}
           />
         </View>
       )}
@@ -370,8 +389,9 @@ export default function GroupScorecard({ navigation, route, user, sessionToken =
       )}
       {isEditing && (
         <GroupEditor
+          sheet
           title="Edit group"
-          subtitle="Scores stay with a player who's taken off the card."
+          subtitle="Removing someone keeps the scores they've entered."
           saveLabel="Save"
           players={tournament.players}
           userId={user?.id}
@@ -393,123 +413,157 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   loading: {
-    marginTop: 24,
-    fontSize: 15,
+    marginTop: 26,
+    fontSize: 13,
     color: colors.muted,
+  },
+  header: {
+    backgroundColor: colors.green,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 18,
+  },
+  headerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  headerCourse: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  headerCourseName: {
+    color: colors.cream,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  headerCourseSub: {
+    color: colors.creamMuted,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  holeHero: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    paddingTop: 16,
+  },
+  holeTitle: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 10,
+  },
+  holeBig: {
+    fontFamily: fonts.display,
+    color: colors.cream,
+    fontSize: 46,
+    fontWeight: '600',
+    lineHeight: 50,
+  },
+  holeOf: {
+    color: colors.creamMuted,
+    fontSize: 13,
+  },
+  holeFacts: {
+    flexDirection: 'row',
+    gap: 16,
+    paddingBottom: 4,
+  },
+  holeFact: {
+    alignItems: 'center',
+  },
+  holeFactLabel: {
+    fontSize: 10,
+    letterSpacing: 1.8,
+    color: colors.brassLight,
+    fontWeight: '600',
+  },
+  holeFactValue: {
+    fontFamily: fonts.display,
+    color: colors.cream,
+    fontSize: 24,
+    fontWeight: '600',
   },
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     paddingHorizontal: 12,
     paddingTop: 12,
   },
-  editGroup: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.control,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
-  },
-  submitted: {
+  editGroupBtn: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginHorizontal: 12,
-    marginTop: 12,
-    padding: 12,
-    borderRadius: radius.control,
-    backgroundColor: colors.greenSoft,
+    gap: 6,
+    paddingHorizontal: 8,
   },
-  submittedText: {
-    flex: 1,
+  editGroupText: {
     fontSize: 14,
-    lineHeight: 19,
-    color: colors.ink,
+    fontWeight: '600',
+    color: colors.brass,
   },
-
-  // Hole tabs, like the boxes along the top of a scorecard
   holeStrip: {
+    flexDirection: 'row',
+    gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 12,
-    gap: 4,
   },
-  holeTab: {
+  holeDot: {
     width: 38,
-    height: 40,
-    borderRadius: radius.sm,
+    height: 38,
+    borderRadius: 19,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  holeTabDone: {
-    backgroundColor: colors.surface,
-    borderColor: colors.borderStrong,
+  holeDotDone: {
+    backgroundColor: colors.green,
+    borderColor: colors.green,
   },
-  holeTabCurrent: {
+  holeDotCurrent: {
     backgroundColor: colors.surface,
-    borderColor: colors.brass,
     borderWidth: 2,
+    borderColor: colors.brass,
   },
-  holeTabText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: colors.placeholder,
+  holeDotText: {
+    fontSize: 13,
+    color: colors.muted,
+    fontWeight: '500',
   },
-
-  // The hole
-  card: {
-    marginHorizontal: 12,
-    backgroundColor: colors.surface,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
+  holeDotTextDone: {
+    color: colors.cream,
   },
-  holeHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: colors.surfaceSunk,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  holeTitle: {
-    fontSize: 24,
-    fontWeight: '700',
+  holeDotTextCurrent: {
     color: colors.ink,
+    fontWeight: '700',
   },
-  facts: {
-    flexDirection: 'row',
-    gap: 18,
-  },
-  fact: {
-    alignItems: 'flex-end',
-  },
-  factLabel: {
+  tapHint: {
     fontSize: 12,
     color: colors.muted,
+    textAlign: 'center',
+    marginBottom: 8,
   },
-  factValue: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.ink,
+  players: {
+    paddingHorizontal: 12,
+    gap: 10,
   },
-  player: {
+  playerRow: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    paddingVertical: 12,
+    paddingLeft: 16,
+    paddingRight: 12,
+  },
+  playerRowActive: {
+    borderWidth: 2,
+    borderColor: colors.brass,
     paddingVertical: 10,
     paddingLeft: 14,
     paddingRight: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.hairline,
-  },
-  playerOpen: {
-    backgroundColor: colors.brassSoft,
+    ...shadow,
   },
   playerTop: {
     flexDirection: 'row',
@@ -518,73 +572,110 @@ const styles = StyleSheet.create({
   },
   playerInfo: {
     flex: 1,
-    minHeight: 46,
+    minHeight: 44,
     justifyContent: 'center',
   },
   playerName: {
+    flexShrink: 1,
     fontSize: 16,
-    lineHeight: 20,
     fontWeight: '600',
     color: colors.ink,
   },
   playerMeta: {
-    fontSize: 13,
+    fontSize: 12,
     color: colors.muted,
     marginTop: 2,
   },
-  unsaved: {
-    fontSize: 13,
+  hcpBlock: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  strokes: {
+    color: colors.brass,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  unsavedNote: {
+    fontSize: 12,
     fontWeight: '600',
     color: colors.danger,
     marginTop: 2,
   },
-  handicap: {
-    minHeight: 44,
-    minWidth: 48,
-    alignItems: 'center',
+  hcpChip: {
+    minHeight: 32,
+    paddingHorizontal: 8,
+    borderRadius: radius.pill,
+    backgroundColor: colors.greenSoft,
     justifyContent: 'center',
   },
-  handicapText: {
-    fontSize: 13,
+  hcpChipText: {
+    fontSize: 12,
     fontWeight: '600',
-    color: colors.muted,
+    color: colors.green,
   },
-  strokes: {
-    fontSize: 13,
+  submittedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.green,
+    marginHorizontal: 12,
+    marginBottom: 10,
+    borderRadius: radius.md,
+    padding: 14,
+  },
+  submittedTitle: {
+    color: colors.cream,
+    fontSize: 15,
     fontWeight: '600',
-    color: colors.brass,
+  },
+  submittedSub: {
+    color: colors.creamMuted,
+    fontSize: 12,
     marginTop: 2,
   },
-  hint: {
-    fontSize: 13,
+  roundWrap: {
+    padding: 12,
+  },
+  roundHint: {
+    fontSize: 12,
     color: colors.muted,
     textAlign: 'center',
-    marginTop: 12,
+    marginTop: 8,
   },
-  submitArea: {
-    paddingHorizontal: 12,
-    paddingTop: 20,
+  submitSection: {
+    padding: 16,
+    paddingTop: 18,
   },
-
+  errorNote: {
+    color: colors.danger,
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 10,
+  },
   bottomBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingHorizontal: 12,
-    paddingTop: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
     // Clear of the home bar when it's opened from an iPhone's home screen
-    paddingBottom: Platform.select({ web: 'max(14px, env(safe-area-inset-bottom))' as any, default: 14 }),
+    paddingBottom: Platform.select({ web: 'max(16px, env(safe-area-inset-bottom))' as any, default: 16 }),
     backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
-  navButton: {
-    minWidth: 108,
+  navBtn: {
+    minHeight: 50,
+    minWidth: 104,
+    paddingHorizontal: 20,
+  },
+  navBtnReady: {
+    backgroundColor: colors.brass,
   },
   bottomInfo: {
     flex: 1,
     textAlign: 'center',
-    fontSize: 14,
+    fontSize: 13,
     color: colors.muted,
   },
 });

@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Text from './Text';
-import { Button, Dialog, ErrorText, Field, FieldLabel, LinkButton, Segment } from './ui';
+import { Button, Dialog, ErrorText, Field, FieldLabel, LinkButton, Choices } from './ui';
 import { API_ENDPOINTS } from '../config/api';
 import { api } from '../services/api';
 import { setTournament } from '../services/tournamentStore';
-import { colors } from '../theme';
+import { colors, radius } from '../theme';
 
 type Props = {
   tournamentId: string;
@@ -83,7 +83,7 @@ export default function AddCourseDialog({ tournamentId, sessionToken, pastCourse
       title="Add a course"
       actions={(
         <>
-          <Button variant="secondary" label="Cancel" onPress={onClose} style={{ flex: 1 }} />
+          <Button variant="cancel" label="Cancel" onPress={onClose} style={{ flex: 1 }} />
           <Button
             label={mode === 'url' ? (adding === 'new' ? 'Reading...' : 'Add course') : (adding === 'new' ? 'Adding...' : 'Enter holes')}
             onPress={mode === 'url' ? addFromLink : addByHand}
@@ -100,34 +100,27 @@ export default function AddCourseDialog({ tournamentId, sessionToken, pastCourse
             <View key={`${past.tournamentId}-${past.courseId}`} style={styles.past}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.pastName}>{past.name}</Text>
-                <Text style={styles.pastMeta}>{past.tournamentName}, par {past.totalPar ?? '–'}</Text>
+                <Text style={styles.pastMeta}>{past.tournamentName} · Par {past.totalPar ?? '–'}</Text>
               </View>
-              <LinkButton label={adding === past.courseId ? 'Adding...' : 'Add'} onPress={() => addPast(past)} disabled={!!adding} />
+              <LinkButton label={adding === past.courseId ? 'Adding...' : '+ Add'} onPress={() => addPast(past)} disabled={!!adding} />
             </View>
           ))}
-          <View style={{ height: 14 }} />
+          <FieldLabel>Or a new course</FieldLabel>
         </>
       )}
 
-      <Segment
-        style={{ marginTop: 14 }}
-        options={[{ key: 'url', label: 'From a web page' }, { key: 'manual', label: 'By hand' }]}
-        value={mode}
-        onChange={next => { setMode(next); setError(''); }}
-      />
       {mode === 'url' ? (
         <>
-          <FieldLabel>Link to the scorecard page</FieldLabel>
-          <Field placeholder="https://" value={url} onChangeText={setUrl} onSubmitEditing={addFromLink} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
-          <Text style={styles.hint}>18Birdies, Golfify and most clubs' own scorecard pages work.</Text>
+          <Text style={styles.text}>Paste the link to the course's scorecard page. 18Birdies, Golfify and most clubs' own sites work.</Text>
+          <Field placeholder="https://..." value={url} onChangeText={setUrl} onSubmitEditing={addFromLink} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
+          <LinkButton label="No scorecard online? Enter it yourself →" onPress={() => { setMode('manual'); setError(''); }} />
         </>
       ) : (
         <>
-          <FieldLabel>Course name</FieldLabel>
-          <Field value={name} onChangeText={setName} onSubmitEditing={addByHand} maxLength={120} />
-          <FieldLabel>Holes</FieldLabel>
-          <Segment options={[{ key: 18, label: '18 holes' }, { key: 9, label: '9 holes' }]} value={holeCount} onChange={setHoleCount} />
-          <Text style={styles.hint}>Next you'll enter the par and stroke index of each hole.</Text>
+          <Text style={styles.text}>Name the course. You'll then enter the par and stroke index (SI) for each hole.</Text>
+          <Field placeholder="Course name" accessibilityLabel="Course name" value={name} onChangeText={setName} onSubmitEditing={addByHand} maxLength={120} />
+          <Choices style={{ marginTop: 10 }} options={[{ key: 18, label: '18 holes' }, { key: 9, label: '9 holes' }]} value={holeCount} onChange={setHoleCount} />
+          <LinkButton label="← Use a scorecard link instead" onPress={() => { setMode('url'); setError(''); }} />
         </>
       )}
       <ErrorText>{error}</ErrorText>
@@ -141,23 +134,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     minHeight: 54,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.hairline,
+    paddingHorizontal: 12,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surfaceSunk,
+    marginBottom: 6,
   },
   pastName: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '500',
     color: colors.ink,
   },
   pastMeta: {
-    fontSize: 13,
+    fontSize: 12,
     color: colors.muted,
-    marginTop: 1,
+    marginTop: 2,
   },
-  hint: {
-    fontSize: 13,
-    lineHeight: 19,
+  text: {
+    fontSize: 14,
+    lineHeight: 20,
     color: colors.muted,
-    marginTop: 8,
+    marginTop: 6,
+    marginBottom: 14,
   },
 });
